@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#0b1827" />
+    <title>Endless Pilot Simulator</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg
+      style="position: absolute; width: 0; height: 0"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <symbol viewBox="0 0 120 42" id="emblem">
+          <path
+            fill="currentColor"
+            d="M0 7h43l-3 6H7zm11 10h28l-1 5H18zm11 9h17l3 5H29zM120 7H77l3 6h33zm-11 10H81l1 5h20zM98 26H81l-3 5h13z"
+          />
+          <circle cx="60" cy="21" r="17.5" fill="none" stroke="currentColor" stroke-width="2.2" />
+          <path fill="#ff762c" d="M60 7l11.8 23-11.8-6-11.8 6z" />
+        </symbol>
+        <symbol id="compass" viewBox="0 0 32 32">
+          <circle cx="16" cy="16" r="12.5" />
+          <path d="m22 9-3.4 9.5L9 23l4.5-10zM14 13l4.5 5M16 3v2m0 22v2M3 16h2m22 0h2" />
+        </symbol>
+        <symbol id="route" viewBox="0 0 32 32">
+          <path
+            d="m13 6 2.6-1 5.6 5.6 6.2-1.8q4.1-.2 1.2 2.4L11 18l-5-4 2.3-.9 3.8 1.3 4.2-1.8zM8 24h16"
+          />
+          <circle cx="5" cy="24" r="2.6" />
+          <circle cx="27" cy="24" r="2.6" />
+        </symbol>
+        <symbol id="plane" viewBox="0 0 24 24">
+          <path d="M3 18h18M3 9l3 1.6L10 9 6 3l2-.5 6 5 5-2c3-.8 4 .8 2 2.2L6.6 14 3 9Z" />
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+        <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+          <path
+            d="m9.8 2-.7 2.3-2.2 1.3-2.4-.5-2.2 3.8L4 10.7v2.6l-1.7 1.8 2.2 3.8 2.4-.5 2.2 1.3.7 2.3h4.4l.7-2.3 2.2-1.3 2.4.5 2.2-3.8-1.7-1.8v-2.6l1.7-1.8-2.2-3.8-2.4.5-2.2-1.3-.7-2.3z"
+          />
+          <circle cx="12" cy="12" r="3.5" />
+        </symbol>
+        <symbol id="pad" viewBox="0 0 24 24">
+          <path
+            d="M8 6h8q4-1 5 4l1.4 6q0 5-4 2l-2.8-3H8.4L5.6 18q-4 3-4-2L3 10q1-5 5-4zM6 10.7h4m-2-2v4m7-1h.1m2.8-2h.1"
+          />
+        </symbol>
+        <symbol id="vol" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3zm13-1q4 4 0 8m3-11q7 7 0 14" />
+        </symbol>
+        <symbol id="muted" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m0-6-6 6" />
+        </symbol>
+        <symbol id="full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
+        <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.2" /></symbol>
+        <symbol id="cam" viewBox="0 0 24 24">
+          <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+          <circle cx="12" cy="13" r="4" />
+        </symbol>
+        <symbol id="wheel" viewBox="0 0 24 24">
+          <path d="M6 3h12M12 3v9m0 4v.1" />
+          <circle cx="12" cy="16" r="5" />
+        </symbol>
+        <symbol id="spin" viewBox="0 0 24 24">
+          <path d="M6 7c-6 1-6 9 5 9h2m-3-3 3 3-3 3m8-2c6-1 6-9-5-9h-2m3-3-3 3 3 3" />
+        </symbol>
+        <symbol id="return" viewBox="0 0 24 24"><path d="M4 4v6h6M5 10a8 8 0 1 1 1 8" /></symbol>
+        <symbol id="home" viewBox="0 0 24 24">
+          <path d="m2 11 10-8 10 8m-17-2v12h5v-6h4v6h5V9" />
+        </symbol>
+      </defs>
+    </svg>
+    <canvas id="world" aria-label="3D flight view"></canvas>
+    <main id="homeScreen" class="layer" hidden>
+      <div class="hero">
+        <svg class="logo"><use href="#emblem" /></svg>
+        <h1>Endless<br />Pilot<span>Simulator</span></h1>
+        <nav class="buttons">
+          <button data-action="modes" class="hot">
+            <svg><use href="#plane" /></svg>Play<svg><use href="#arrow" /></svg>
+          </button>
+          <button data-action="settings">
+            <svg><use href="#gear" /></svg>Settings<svg><use href="#next" /></svg>
+          </button>
+          <button data-action="controls">
+            <svg><use href="#pad" /></svg>Controls<svg><use href="#next" /></svg>
+          </button>
+        </nav>
+      </div>
+      <div class="utility">
+        <button aria-label="Mute audio" data-action="mute" class="icon">
+          <svg><use id="soundIcon" href="#vol" /></svg>
+        </button>
+        <button aria-label="Fullscreen" data-action="full" class="icon">
+          <svg><use href="#full" /></svg>
+        </button>
+      </div>
+    </main>
+    <section class="layer dispatch" id="modes" hidden>
+      <button data-action="back" class="icon exit" aria-label="Back">
+        <svg class="back"><use href="#arrow" /></svg>
+      </button>
+      <div class="choices">
+        <h2>Choose your flight</h2>
+        <button data-action="select">
+          <svg class="modeIcon"><use href="#compass" /></svg
+          ><span>Free Flight<small>Explore an endless world with complete freedom.</small></span
+          ><svg><use href="#next" /></svg>
+        </button>
+        <button data-action="transport">
+          <svg class="modeIcon"><use href="#route" /></svg
+          ><span>Passenger Transport<small>Transport passengers safely between airports.</small></span
+          ><svg><use href="#next" /></svg>
+        </button>
+      </div>
+    </section>
+    <section class="layer dispatch" id="routes" hidden>
+      <button data-action="back" class="icon exit" aria-label="Back">
+        <svg class="back"><use href="#arrow" /></svg>
+      </button>
+      <div class="choices">
+        <h2>Choose a journey</h2>
+        <p id="routeFrom"></p>
+        <div id="options"></div>
+      </div>
+    </section>
+    <section id="hangar" class="layer" hidden>
+      <header>
+        <button data-action="back" class="icon" aria-label="Back to flight modes">
+          <svg class="back"><use href="#arrow" /></svg>
+        </button>
+        <h2>Select aircraft</h2>
+      </header>
+      <div class="selector">
+        <div class="hint">
+          <svg><use href="#spin" /></svg> Drag to rotate
+        </div>
+        <div class="chooseRow">
+          <div id="cards"></div>
+          <button class="hot fly" data-action="fly">
+            Fly<svg><use href="#arrow" /></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+    <section id="instruments" class="layer" hidden>
+      <div id="nav" hidden>
+        <svg id="guide" width="100%" height="100%">
+          <path id="brackets" />
+          <path id="leader" />
+          <path id="diamond" />
+        </svg>
+        <div id="bearing"><i></i><strong></strong><span></span></div>
+        <div id="aboard">Passengers aboard</div>
+      </div>
+      <div id="external" class="stats">
+        <div><small>Airspeed</small><strong id="airspeed">0</strong> km/h</div>
+        <div><small>Altitude</small><strong id="altitude">0</strong> m</div>
+        <div><small>Airborne</small><strong id="duration">00:00:00</strong></div>
+      </div>
+      <div id="strip">
+        <div id="power"><i></i></div>
+        <b id="pct">0%</b><svg><use href="#wheel" /></svg><b id="gearState"></b
+        ><b id="brakeState" hidden>BRK</b>
+      </div>
+      <div class="utility">
+        <button class="icon" aria-label="Change camera" data-action="camera">
+          <svg><use href="#cam" /></svg>
+        </button>
+        <button class="icon" aria-label="Pause flight" data-action="pause">
+          <svg><use href="#pause" /></svg>
+        </button>
+      </div>
+      <div id="touch" hidden>
+        <div id="stick"><i></i></div>
+        <div id="levers">
+          <div id="thrust"><i></i><b></b></div>
+          <div>
+            <button id="landing" data-action="gear-toggle">Gear</button
+            ><button id="brake">Brake</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="overlay" class="layer" hidden>
+      <section role="dialog" class="dialog" id="dialog" aria-modal="true"></section>
+    </section>
+    <section id="load" class="layer">
+      <div class="range"></div>
+      <div class="range near"></div>
+      <div class="loadingBox">
+        <svg class="logo"><use href="#emblem" /></svg>
+        <h2>Endless Pilot <em>Simulator</em></h2>
+        <div id="rail"><i></i></div>
+        <div class="progress"><span id="stage">Preparing flight</span><span id="percent">0%</span></div>
+        <button data-action="retry" id="retry" class="hot" hidden>Retry</button>
+      </div>
+    </section>
+    <noscript>Enable JavaScript to run Endless Pilot Simulator.</noscript>
+    <script>
+      window.addEventListener(
+        'error',
+        function (event) {
+          if (event.target && event.target.tagName === 'SCRIPT') {
+            document.getElementById('stage').textContent =
+              'Missing game file. Extract the full ZIP together.';
+            document.getElementById('percent').textContent = '';
+            let retry = document.getElementById('retry');
+            retry.hidden = false;
+            retry.onclick = () => location.reload();
+          }
+        },
+        true
+      );
+    </script>
+    <script src="vendor/three.min.js"></script>
+    <script src="flight.js"></script>
+    <script src="world.js"></script>
+    <script src="shaders.js"></script>
+    <script src="mesh.js"></script>
+    <script src="renderer.js"></script>
+    <script src="aircraft.js"></script>
+    <script src="cockpit.js"></script>
+    <script src="audio.js"></script>
+    <script src="routes.js"></script>
+    <script src="effects.js"></script>
+    <script src="main.js"></script>
+  </body>
+</html>
