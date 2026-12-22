@@ -1040,13 +1040,6 @@ kbd {
 #options svg:last-child {
   margin-left: 0;
 }
-#options button {
-  min-height: 0;
-  padding: 0.88em 1.19em;
-}
-#options small {
-  font-size: 0.78em;
-}
 @media (hover: hover) {
   .choices button:hover {
     background-color: #18354ae6;
@@ -1121,27 +1114,6 @@ kbd {
   background: #8eebc6;
   border-radius: 50%;
 }
-.arrival {
-  font-size: 0.91em;
-  margin: 1.35em 0 1.8em;
-  display: grid;
-  gap: 0.85em;
-  font-variant-numeric: tabular-nums;
-}
-.arrival div {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.6em;
-  color: #a6b8ca;
-}
-.arrival b {
-  color: #fff;
-  text-align: right;
-  font-weight: 570;
-}
-.dialog .delivered {
-  color: #a4eccf;
-}
 @media (orientation: portrait) {
   .dispatch {
     align-items: flex-end;
@@ -1183,8 +1155,7 @@ kbd {
     font-size: 13px;
     margin: 0 0 9px;
   }
-  .choices button,
-  #options button {
+  .choices button {
     min-height: 0;
     font-size: 15px;
     margin-top: 8px;
@@ -1202,11 +1173,6 @@ kbd {
   #aboard {
     top: 26%;
   }
-  .arrival {
-    gap: 5px;
-    margin: 10px 0 14px;
-    font-size: 13px;
-  }
 }
 @media (max-width: 355px) {
   .choices button {
@@ -1217,5 +1183,855 @@ kbd {
   }
   #bearing {
     font-size: 10px;
+  }
+}
+/* Passenger Transport. Keep the right side open for the live Stratus. */
+#routes {
+  --margin: max(4.9vw, env(safe-area-inset-left), 16px);
+  --space: clamp(9px, 1.6vh, 18px);
+  --top: max(3.8vh, env(safe-area-inset-top), 14px);
+  --panel: linear-gradient(120deg, #0b2336ed, #0b1b2bec);
+  background:
+    linear-gradient(90deg, #04101ff0 0%, #091b2dae 28%, #0d22372b 65%, #12283f14),
+    linear-gradient(0deg, #041628a1, transparent 56%, #02102059);
+  padding: var(--top) var(--margin) max(5.6vh, env(safe-area-inset-bottom), 16px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  overflow: auto;
+  touch-action: pan-y;
+}
+#routes *,
+.journal * {
+  touch-action: pan-y;
+}
+.dispatchTop {
+  justify-content: flex-start;
+  gap: clamp(13px, 1.4vw, 26px);
+}
+.kicker,
+.tripTop b,
+.arrivalStrip span {
+  font:
+    750 clamp(11px, 0.87vw, 16px) / 1.3 Inter,
+    sans-serif;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+}
+.kicker {
+  color: #ffac71;
+}
+.dispatchTop .kicker {
+  color: #f0f7ff;
+}
+#pilotBadge,
+.promotion {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1vw, 20px);
+}
+#pilotBadge {
+  margin-left: auto;
+  font-size: clamp(11px, 0.95vw, 17px);
+  padding: 0.85em 1.2em;
+  border-radius: 13px;
+  background: var(--panel);
+  box-shadow: 0 6px 26px #03132430;
+}
+#pilotBadge:hover {
+  border-color: #ffb671;
+}
+svg.wings {
+  display: block;
+  width: clamp(65px, 6.4vw, 112px);
+  height: auto;
+  stroke: none;
+  color: #ffd384;
+  filter: drop-shadow(0 2px 4px #0004);
+}
+.rating {
+  flex: 1;
+  min-width: clamp(185px, 16vw, 324px);
+}
+.rating > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.2em;
+}
+.rating b {
+  font-weight: 750;
+  font-size: 1.15em;
+}
+.rating small {
+  font-size: 0.91em;
+  color: #dce6ed;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.rating i {
+  display: block;
+  height: 5px;
+  border-radius: 5px;
+  background: #dbeaf12b;
+  overflow: hidden;
+  margin-top: 0.6em;
+}
+.rating i b {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ff7833, #ffd07c);
+  animation: fillLog 0.75s ease-out both;
+  transform-origin: left;
+}
+@keyframes fillLog {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+.bookIcon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0.54em 0 0.54em 1.15em;
+  border-left: 1px solid #ffffff45;
+}
+.bookIcon svg {
+  color: #ffd59c;
+  width: 1.5em;
+  height: 1.5em;
+}
+#board {
+  display: grid;
+  grid-template-columns: 44% 46%;
+  justify-content: space-between;
+  align-items: end;
+  flex: 1;
+}
+#schedule {
+  width: 100%;
+  max-width: 720px;
+  align-self: center;
+}
+#schedule h2 {
+  font-size: clamp(44px, min(6.6vw, 10.5vh), 116px);
+  text-shadow: 0 3px 12px #0a142744;
+}
+#routeFrom {
+  color: #dfedf9;
+  margin-top: 0.67em;
+  margin-bottom: 1.45em;
+  font-size: clamp(13px, 1.22vw, 23px);
+  font-weight: 510;
+}
+#routeFrom span {
+  color: #ff9c60;
+  padding: 0 0.24em;
+}
+.ranges {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  background: #061424bf;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid #cfedfd29;
+  margin-bottom: var(--space, 12px);
+}
+.ranges button {
+  padding: 0.65em 0.1em;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  color: #cbd5df;
+  font-size: clamp(13px, 1.05vw, 20px);
+  box-shadow: none;
+  border-radius: 8px;
+}
+.ranges button[aria-pressed='true'] {
+  color: #fff;
+  background: #385268;
+  box-shadow: inset 0 1px 0 #bddbed47;
+}
+#options {
+  display: grid;
+  gap: clamp(7px, 1.26vh, 17px);
+}
+#options button {
+  min-height: 0;
+  margin: 0;
+  padding: clamp(6px, 1.23vh, 14px) 1em clamp(6px, 1.23vh, 14px) clamp(6px, 1.23vh, 14px);
+  border-radius: 13px;
+  display: flex;
+  justify-content: flex-start;
+  font-size: clamp(14px, min(1.45vw, 2.85vh), 28px);
+  text-align: left;
+  background: #0c2032e8;
+  border: 1px solid #c4ddff36;
+  backdrop-filter: blur(10px);
+  gap: 0.8em;
+  height: clamp(64px, 10.9vh, 128px);
+  min-width: 0;
+  position: relative;
+}
+#options button:hover {
+  background: #244058ed;
+  border-color: #ffffff80;
+}
+#options button[aria-pressed='true'] {
+  background: linear-gradient(100deg, #302d2aee, #172a3bf8);
+  border-color: #ff974f;
+  box-shadow:
+    inset 0 0 0 1px #ff974f,
+    0 4px 20px #050e1e40;
+}
+#options span {
+  min-width: 0;
+  line-height: 1.1;
+}
+#options b {
+  font-weight: 690;
+  letter-spacing: -0.02em;
+  display: block;
+}
+#options small {
+  font-size: 0.68em;
+  display: block;
+  font-weight: 480;
+  color: #c4d5e3;
+  letter-spacing: 0;
+  margin-top: 0.48em;
+}
+#options strong {
+  margin-left: auto;
+  white-space: nowrap;
+  font-weight: 710;
+  color: #ffb273;
+  font-size: 0.8em;
+  letter-spacing: 0;
+}
+#options svg:last-child {
+  height: 1em;
+  width: 1em;
+  color: #849bad;
+}
+#options button[aria-pressed='true'] svg:last-child {
+  color: #ff994d;
+}
+#options svg.postcard {
+  width: 21%;
+  height: 100%;
+  border-radius: 7px;
+  stroke: none;
+  flex: none;
+}
+#itinerary {
+  width: 100%;
+  max-width: 740px;
+  justify-self: end;
+  border-radius: 17px;
+  padding: clamp(14px, 1.5vw, 35px);
+  background: var(--panel);
+  border: 1px solid #cfedfd47;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 12px 44px #00122345;
+  font-size: clamp(13px, 1.15vw, 20px);
+}
+.tripTop,
+.endpoints,
+.journeyMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.tripTop {
+  padding-bottom: 0.85em;
+  border-bottom: 1px solid #d1e7fe26;
+}
+.tripTop b {
+  color: #ffb97a;
+  letter-spacing: 0.12em;
+}
+.tripTop span {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: #e4eef8;
+  font-size: 0.94em;
+}
+.tripTop svg {
+  width: 1.36em;
+  height: 1.36em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.endpoints {
+  font-size: 1.29em;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+  margin-top: 0.73em;
+}
+.endpoints span:last-child {
+  text-align: right;
+}
+.sectionChart {
+  height: clamp(32px, 6vh, 85px);
+  width: 100%;
+  display: block;
+  margin: 0.2em 0 0.4em;
+}
+.journeyMeta {
+  color: #c3d6e5;
+  font-size: 0.815em;
+  font-variant-numeric: tabular-nums;
+}
+.journeyMeta span:last-child {
+  color: #a0efd0;
+}
+#itinerary .hot {
+  margin-top: 1.1em;
+  width: 100%;
+  font-size: 1.14em;
+  height: clamp(44px, 6.7vh, 80px);
+  justify-content: space-between;
+  padding: 0 1.1em;
+}
+.localOnly {
+  display: block;
+  color: #ffb574;
+  font-size: 12px;
+  padding-top: 0.4em;
+}
+.journal {
+  width: min(590px, 96vw);
+  padding: clamp(15px, 3vh, 26px);
+}
+.journal header {
+  margin-bottom: 18px;
+}
+.statsRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 0 18px;
+  flex-wrap: wrap;
+}
+.statsRow span,
+.journal li small {
+  font-size: 12px;
+  color: #b8cde0;
+  font-weight: 450;
+}
+.statsRow b,
+.journal li b {
+  display: block;
+  font-size: 15px;
+  color: white;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  margin-top: 3px;
+}
+.journal ul {
+  padding: 0;
+  margin: 0;
+}
+.journal li {
+  display: flex;
+  align-items: center;
+  gap: 0.78em;
+  padding: 0.6em 0.36em;
+  border-bottom: 1px solid #bed0e522;
+}
+.journal li:last-child {
+  border: 0;
+}
+.journal li b {
+  margin: 0 0 0.05em;
+}
+.journal li svg.wings {
+  width: 13%;
+  color: #7793a5;
+}
+.journal li strong {
+  margin-left: auto;
+  white-space: nowrap;
+  color: #c4d8e6;
+  font-size: 13px;
+}
+.journal .current {
+  background: #3a302c;
+  border-radius: 8px;
+  outline: 1px solid #ffaf66;
+}
+.journal .current strong,
+.journal .current svg.wings,
+.journal .promoted svg.wings {
+  color: #ffd28a;
+}
+.journal .promoted strong {
+  color: #8adbc0;
+}
+.dialog.compact p.legHint {
+  color: #ffbc81;
+  font-size: 0.86em;
+  margin-top: 1em;
+}
+#unloading {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--pad);
+  background: linear-gradient(180deg, #05132282, transparent 29%, transparent 68%, #041628a8);
+  text-shadow: 0 2px 8px #000a;
+}
+#welcome h2 {
+  font-size: clamp(34px, 5vw, 82px);
+  margin: 0.1em 0 0.17em;
+}
+#welcome b {
+  color: #ffe5a6;
+  font-size: clamp(18px, 1.6vw, 32px);
+}
+.arrivalStrip {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 14px;
+}
+.arrivalStrip strong {
+  display: block;
+  font-size: clamp(16px, 1.55vw, 28px);
+  margin-top: 0.26em;
+}
+.arrivalStrip button {
+  padding: 0.66em 1.05em;
+  pointer-events: auto;
+  background: #091c2de6;
+}
+.receipt h2 {
+  font-size: clamp(36px, 5.9vh, 58px);
+  margin: 12px 0 6px;
+}
+.receipt .payout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  margin: 1.1em 0;
+  padding: 0.88em 0;
+  border-top: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+}
+.payout span {
+  font-weight: 780;
+  color: #ffaf6d;
+  font-size: 1.5em;
+}
+.payout small,
+.awardNote {
+  font-size: 13px;
+  color: #cedfee;
+}
+.awardNote {
+  margin-top: 9px;
+}
+.awardNote b {
+  color: #9ce7c8;
+}
+.receipt .rating {
+  min-width: 0;
+  font-size: 14px;
+}
+.receipt .buttons {
+  margin-top: 1.17em;
+}
+.twoActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.dialog .twoActions button {
+  font-size: 14px;
+  justify-content: center;
+  gap: 0.6em;
+  padding: 0 0.3em;
+}
+@media (max-width: 950px) {
+  #routes {
+    --margin: 3vw;
+  }
+  #board {
+    grid-template-columns: 47% 49%;
+  }
+  #options button {
+    gap: 0.55em;
+  }
+  #options svg.postcard {
+    width: 19%;
+  }
+  #options strong {
+    font-size: 0.82em;
+  }
+  #options small {
+    font-size: 10px;
+  }
+  .bookIcon span {
+    display: none;
+  }
+  .journeyMeta {
+    font-size: 0.8em;
+  }
+}
+@media (max-height: 620px) and (orientation: landscape) {
+  #routes {
+    --top: 2.5vh;
+    --space: 1.65vh;
+    padding-bottom: 3vh;
+  }
+  #pilotBadge {
+    padding: 0.5em 0.77em;
+    border-radius: 9px;
+  }
+  #pilotBadge svg.wings {
+    width: 52px;
+  }
+  .dispatchTop .icon {
+    width: 36px;
+  }
+  #schedule h2 {
+    font-size: 8.75vh;
+  }
+  #routeFrom {
+    font-size: 12px;
+    margin: 0.34em 0 0.65em;
+  }
+  .ranges {
+    padding: 3px;
+  }
+  #routes .ranges button {
+    font-size: 12px;
+    padding: 0.43em 0;
+  }
+  #options button {
+    height: 13vh;
+    border-radius: 9px;
+    padding: 5px 0.64em 5px 5px;
+    font-size: clamp(12px, 3.35vh, 18px);
+  }
+  #options {
+    gap: 1.35vh;
+  }
+  #options small {
+    margin-top: 0.22em;
+    font-size: 10px;
+  }
+  #itinerary {
+    padding: 11px;
+    font-size: 12px;
+  }
+  #itinerary .hot {
+    height: 39px;
+    margin-top: 9px;
+  }
+  .tripTop {
+    padding-bottom: 6px;
+  }
+  .endpoints {
+    font-size: 1.2em;
+    margin-top: 6px;
+  }
+  .sectionChart {
+    height: 6.7vh;
+  }
+  .journeyMeta {
+    font-size: 10px;
+  }
+  #unloading {
+    padding: 3vh var(--pad);
+  }
+  #welcome h2 {
+    font-size: 8vh;
+  }
+  .receipt {
+    padding: 14px 20px;
+  }
+  .receipt .payout {
+    padding: 6px 0;
+    margin: 6px 0;
+  }
+  .receipt .buttons {
+    margin-top: 8px;
+  }
+  .receipt .buttons button {
+    height: 38px;
+  }
+  .receipt h2 {
+    font-size: 34px;
+    margin: 7px 0;
+  }
+  .receipt p {
+    font-size: 12px;
+  }
+  .receipt .wings {
+    width: 64px;
+  }
+}
+@media (orientation: portrait) {
+  #routes {
+    --margin: max(4vw, 14px);
+    --space: 1.25vh;
+    padding-bottom: max(2.5vh, 15px);
+    --top: max(2.3vh, env(safe-area-inset-top), 12px);
+  }
+  .dispatchTop {
+    gap: 6px;
+  }
+  .dispatchTop .kicker,
+  .bookIcon span {
+    display: none;
+  }
+  .dispatchTop .icon {
+    width: 38px;
+  }
+  #pilotBadge {
+    font-size: clamp(10px, 1.75vw, 14px);
+    padding: 0.69em 0.8em;
+    gap: 9px;
+    max-width: calc(100% - 45px);
+  }
+  #pilotBadge svg.wings {
+    width: clamp(40px, 10vw, 76px);
+  }
+  .bookIcon {
+    padding-left: 0.6em;
+  }
+  #pilotBadge .rating {
+    min-width: 0;
+  }
+  #pilotBadge .rating > span {
+    gap: 0.7em;
+  }
+  #board {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+    gap: var(--space);
+  }
+  #schedule h2 {
+    font-size: clamp(35px, 6.3vh, 78px);
+  }
+  #schedule,
+  #itinerary {
+    max-width: none;
+  }
+  #routeFrom {
+    margin: 0.32em 0 0.66em;
+    font-size: clamp(12px, 2.1vw, 16px);
+  }
+  #routes .ranges button {
+    font-size: clamp(12px, 2vw, 17px);
+    padding: 0.53em 0;
+  }
+  #options {
+    gap: 0.9vh;
+  }
+  #options button {
+    height: 8.4vh;
+    min-height: 52px;
+    font-size: clamp(15px, 2.8vw, 24px);
+    padding: 5px 0.7em 5px 5px;
+  }
+  #options small {
+    font-size: 0.7em;
+    margin-top: 0.26em;
+  }
+  #itinerary {
+    padding: 1.65vh 4vw;
+    font-size: clamp(13px, 2.25vw, 18px);
+    border-radius: 13px;
+  }
+  #itinerary .hot {
+    height: 5.75vh;
+    min-height: 38px;
+    margin-top: 0.71em;
+  }
+  .sectionChart {
+    height: 4.3vh;
+    margin: 1px 0 3px;
+  }
+  .tripTop {
+    padding-bottom: 6px;
+  }
+  .endpoints {
+    font-size: 1.16em;
+    margin-top: 7px;
+  }
+  .journeyMeta {
+    font-size: 0.78em;
+  }
+  .journal li strong,
+  .journal li small {
+    font-size: 11px;
+  }
+  .journal li b,
+  .statsRow b {
+    font-size: 13px;
+  }
+  .rating > span {
+    gap: 0.4em;
+  }
+  .receipt .wings {
+    width: 53px;
+  }
+}
+@media (max-height: 700px) and (orientation: portrait) {
+  .sectionChart {
+    display: none;
+  }
+  .endpoints {
+    margin-bottom: 5px;
+  }
+  #itinerary {
+    padding: 9px 11px;
+  }
+  #options button {
+    min-height: 48px;
+  }
+}
+@media (max-width: 730px) {
+  .dispatchTop .kicker {
+    font-size: 9px;
+  }
+  #options svg:last-child {
+    display: none;
+  }
+  #options button {
+    gap: 0.45em;
+  }
+}
+@media (max-width: 375px) {
+  #options button {
+    font-size: 13px;
+  }
+  #options small {
+    font-size: 10px;
+  }
+  #pilotBadge .rating b {
+    font-size: 1em;
+  }
+  #pilotBadge .rating small {
+    font-size: 9px;
+  }
+  .journeyMeta {
+    font-size: 9px;
+  }
+  .twoActions button svg {
+    display: none;
+  }
+}
+
+@media (max-height: 385px) and (orientation: landscape) {
+  #routeFrom {
+    margin: 3px 0 5px;
+    font-size: 11px;
+  }
+  #schedule h2 {
+    font-size: 7.75vh;
+  }
+  #routes {
+    --space: 1.1vh;
+  }
+  #options button {
+    height: 12.75vh;
+  }
+}
+@media (max-width: 620px) and (orientation: landscape) {
+  #pilotBadge {
+    font-size: 10px;
+  }
+  #pilotBadge .rating {
+    min-width: 145px;
+  }
+  #options svg.postcard {
+    width: 16%;
+  }
+  #options button {
+    font-size: 11px;
+    padding: 4px;
+  }
+  #options small,
+  .journeyMeta {
+    font-size: 9px;
+  }
+  #itinerary {
+    font-size: 10px;
+    padding: 8px;
+  }
+  .endpoints {
+    font-size: 1.08em;
+  }
+  .dispatchTop .kicker {
+    display: none;
+  }
+}
+
+/* The earned wings settle into the pilot badge after a promotion. */
+@media (prefers-reduced-motion: no-preference) {
+  .celebrate .promotion .wings {
+    animation: pinWings 0.94s ease-out both;
+  }
+  .receipt .payout span {
+    animation: awardXP 0.56s ease-out both;
+  }
+}
+@keyframes pinWings {
+  0% {
+    transform: scale(0.68) rotateY(-65deg);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.18);
+    filter: drop-shadow(0 0 12px #f9c16e98);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes awardXP {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 600px) {
+  .receipt .rating > span {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .receipt .rating small {
+    font-size: 11px;
+  }
+  .receipt .payout {
+    gap: 5px;
+  }
+  .receipt .twoActions button {
+    font-size: 12px;
+  }
+  #pilotBadge .rating > span {
+    flex-wrap: wrap;
+    row-gap: 2px;
   }
 }

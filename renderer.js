@@ -332,7 +332,7 @@ const menuShadow = new THREE.Matrix4(),
 const mirror = new THREE.PerspectiveCamera(),
   tmpCam = vec(),
   tempUp = vec();
-function render(focus, size, inside, model, menu = false) {
+function render(focus, size, inside, model, menu = false, near = 0.028) {
   frame++;
   gpu.info.reset();
   cam.near = Math.min(84, Math.max(0.47, cam.position.y * 0.00047));
@@ -418,7 +418,8 @@ function render(focus, size, inside, model, menu = false) {
   if (!menu && effects && (effects.live.length || effects.debris.length || effects.chunks.count))
     gpu.render(effects.scene, cam);
   view.copy(cam);
-  view.near = 0.028;
+  // The apron camera sits farther back. Its larger near distance keeps thin trim distinct.
+  view.near = near;
   view.far = 210;
   view.updateProjectionMatrix();
   gpu.clearDepth();

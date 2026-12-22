@@ -226,8 +226,17 @@ class SoundStage {
   arrive(cfg) {
     if (!this.ctx) return;
     this.cue(cfg);
+    this.burst('noise', 1450, 390, 0.18, 1.5, 0.13);
     this.burst('sine', 659, 659, 0.25, 1.34);
     this.burst('sine', 988, 988, 0.18, 1.63, 0.21);
+  }
+  promote(cfg) {
+    if (!this.ctx) return;
+    this.cue(cfg);
+    [392, 494, 587, 784, 988, 1175].forEach((note, i) => {
+      this.burst('sine', note, note, 0.18, 1.38, i * 0.112);
+      this.burst('sine', note * 0.5, note * 0.5, 0.1, 1.18, i * 0.112);
+    });
   }
   hush() {
     if (this.ctx) this.to(this.master.gain, 0, 0.048);

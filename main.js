@@ -118,15 +118,17 @@ function display(name) {
   state = name;
   release();
   $('#modes').hidden = name !== 'modes';
-  $('#routes').hidden = name !== 'routes';
+  $('#routes').hidden = name !== 'routes' && name !== 'log';
+  $('#routes').inert = name === 'log';
+  $('#unloading').hidden = name !== 'unloading';
   $('#nav').hidden = name !== 'flight' || !flight?.route;
   $('#homeScreen').hidden = name !== 'home';
   $('#hangar').hidden = name !== 'hangar';
   $('#instruments').hidden = name !== 'flight';
-  $('#overlay').hidden = !['pause', 'ended', 'complete', 'settings', 'controls'].includes(name);
+  $('#overlay').hidden = !['pause', 'ended', 'complete', 'settings', 'controls', 'log'].includes(name);
   canvas.style.cursor = name === 'hangar' ? 'grab' : name === 'flight' ? 'crosshair' : 'default';
   if (name !== 'flight') {
-    if (name !== 'crash' && name !== 'complete') audio.hush();
+    if (!['crash', 'complete', 'unloading'].includes(name)) audio.hush();
   } else {
     $('#touch').hidden = cfg.touch === 2 || (cfg.touch === 0 && !isTouch());
     $('#fire').hidden = selected !== 2;
@@ -136,7 +138,8 @@ function display(name) {
   if (name === 'pause' || name === 'ended') menuDialog(name);
   if (name === 'complete') arrival();
   if (name === 'home' || name === 'hangar' || name === 'flight') base = name;
-  if (name === 'home' || name === 'hangar' || name === 'flight') document.activeElement?.blur();
+  if (['unloading', 'routes', 'complete', 'home', 'hangar', 'flight'].includes(name))
+    document.activeElement?.blur();
   last = performance.now();
 }
 function choose(i) {
@@ -173,6 +176,7 @@ function menuDialog(mode) {
   dlg.className = 'dialog compact';
   dlg.innerHTML = `<h2>${crashed ? 'Flight ended' : 'Paused'}</h2>
  <p>${crashed ? flight.ended : planes[selected].name} &nbsp; · &nbsp; ${stamp(flight.time)} airborne</p>
+ ${flight.route ? '<p class="legHint">' + flight.route.name + ' · ' + flight.route.party + '<br>Delivery reward +' + formatXP(flight.route.reward) + '</p>' : ''}
  <div class="buttons">${
    crashed
      ? flight.route
@@ -278,7 +282,7 @@ function page(which) {
     ];
     if (flight?.route)
       dlg.innerHTML +=
-        '<div class="guide"><b>Passenger Transport</b> &nbsp; Fly toward the diamond. The arrow points toward the airport from your current view. On approach, the marker shows the runway and its elevation. Touch down on the marked runway and brake to a complete stop.</div>';
+        '<div class="guide"><b>Passenger Transport</b> &nbsp; Fly toward the diamond. The arrow points toward the airport from your current view. On approach, the marker shows the runway and its elevation. Touch down on the marked runway and brake to a complete stop for one second to earn XP. The logbook in Departures shows your promotions.</div>';
     dlg.innerHTML +=
       '<div class="keys">' +
       rows
@@ -305,7 +309,9 @@ function back() {
       return;
     }
     display(base);
-  } else if (state === 'modes') display('home');
+  } else if (state === 'unloading') finishArrival();
+  else if (state === 'log') display('routes');
+  else if (state === 'modes') display('home');
   else if (state === 'routes' || state === 'hangar') {
     dispatch = null;
     choose(0);
@@ -346,7 +352,21 @@ async function action(a) {
     case 'short':
     case 'medium':
     case 'long':
-      dispatch = options[['short', 'medium', 'long'].indexOf(a)];
+      showBand(['short', 'medium', 'long'].indexOf(a));
+      break;
+    case 'log':
+    case 'history':
+      openLog(a === 'history');
+      break;
+    case 'skip':
+      finishArrival();
+      break;
+    case 'replay':
+      beginArrival();
+      break;
+    case 'launch':
+      if (state !== 'routes') return;
+      dispatch = options[routeIndex];
       audio.start();
       reset('flight');
       break;
@@ -395,6 +415,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   if (b.hasAttribute('data-action')) action(b.dataset.action);
+  if (b.hasAttribute('data-trip') && !loading) selectRoute(+b.dataset.trip);
   if (b.hasAttribute('data-choose')) choose(+b.dataset.choose);
   if (b.hasAttribute('data-tab')) settingsPage(+b.dataset.tab);
 });
@@ -416,6 +437,21 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     e.preventDefault();
     if (!e.repeat) back();
+    return;
+  }
+  if (state === 'routes' && e.code.startsWith('Arrow')) {
+    e.preventDefault();
+    const band = Math.floor(routeIndex / perBand);
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
+      showBand((band + (e.code === 'ArrowLeft' ? 2 : 1)) % 3);
+    else
+      selectRoute(band * perBand + ((routeIndex + (e.code === 'ArrowUp' ? perBand - 1 : 1)) % perBand));
+    $('[data-action=launch]').focus({ preventScroll: true });
+    return;
+  }
+  if (state === 'unloading' && e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat) finishArrival();
     return;
   }
   if (state === 'hangar' && e.code.startsWith('Arrow')) {
@@ -658,7 +694,7 @@ function menuDraw(dt, selecting) {
   const h = 2 * Math.tan(cam.fov * rad * 0.5),
     heightScale = selecting ? 0.6 : 0.549;
   let dist = span / (h * Math.min(aspect * (portrait ? 0.86 : heightScale), selecting ? 0.88 : 1.08));
-  const choosing = state === 'routes' || state === 'modes';
+  const choosing = state === 'routes' || state === 'log' || state === 'modes';
   if (choosing && !selecting) dist *= portrait ? 1.19 : selected === 1 ? 1.38 : 1.18;
   if (selecting) dist *= selected === 2 ? 1.04 : 1.08;
   const target = anchor.copy(menuAt).sub(origin);
@@ -685,6 +721,10 @@ function menuDraw(dt, selecting) {
   if (choosing && !selecting) {
     ax = portrait ? 0 : -0.213;
     ay = portrait ? 0.18 : 0.012;
+  }
+  if (state === 'routes' || state === 'log') {
+    ax = portrait ? 0 : -0.21;
+    ay = portrait ? 0.34 : 0.084;
   }
   cam.setViewOffset(
     innerWidth,
@@ -813,6 +853,10 @@ async function reset(next, retain = false, initial = false) {
     if (initial || quality !== cfg.quality) preset(cfg.quality);
     progress(0.12, 'Preparing aircraft');
     if (!retain) {
+      if (arrivalScene) {
+        arrivalScene.dispose();
+        arrivalScene = null;
+      }
       audio.stop();
       effects.clear();
       if (next === 'home') {
@@ -828,7 +872,10 @@ async function reset(next, retain = false, initial = false) {
       choose(next === 'home' ? 0 : selected);
       if (next === 'flight') {
         flight = new Flight(selected, earth);
-        if (dispatch) new Journey(dispatch, flight);
+        if (dispatch) {
+          new Journey(dispatch, flight);
+          $('#aboard').textContent = dispatch.count + ' aboard · ' + dispatch.party;
+        }
         deck = cockpit(selected);
         panelScene.add(deck.root);
         audio.set(selected);
@@ -904,10 +951,13 @@ function loop(now) {
       flightDraw(dt);
       audio.tick(flight, cfg, inside, rain * (1 - earth.smooth(2100, 3300, flight.pos.y)));
       if (flight.route?.done) {
-        display('complete');
-        audio.arrive(cfg);
+        pilot.settle(flight);
+        beginArrival();
         return;
       }
+    } else if (state === 'unloading') {
+      arrivalScene.draw(dt);
+      if (arrivalScene.time >= arrivalScene.duration) finishArrival();
     } else if (state === 'crash') {
       // Keep the cinematic in real time, including on slow software renderers.
       const duration = flight.impact.water ? 3.1 : 4.25;
@@ -953,11 +1003,15 @@ function crashDraw(dt) {
 function resized() {
   if (!gpu || !level || loading) return;
   resize();
+  if (arrivalScene) {
+    arrivalScene.draw(0);
+    return;
+  }
   if (effects?.blast) {
     cam.aspect = innerWidth / innerHeight;
     crashDraw(0);
   } else if (flight && state !== 'flight') flightDraw(0);
-  else if (state === 'settings' || state === 'controls') menuDraw(0, false);
+  else if (state === 'settings' || state === 'controls' || state === 'log') menuDraw(0, false);
 }
 window.addEventListener('resize', resized);
 canvas.addEventListener('webglcontextlost', (e) => {
@@ -971,31 +1025,174 @@ $('#cards').innerHTML = planes
 reset('home', false, true);
 requestAnimationFrame(loop);
 
+// Passenger dispatch, pilot logbook and arrival report.
+let pilot = null,
+  routeIndex = 0,
+  arrivalScene = null;
+const formatXP = (x) => x.toLocaleString('en-US') + ' XP';
+const levelWings = (level) => `<svg class="wings" viewBox="0 0 124 54" aria-hidden="true">
+ <g fill="currentColor" stroke="none">
+ <path d="M1 9H43l-2 7H8zM11 20h29l1 6H17zM21 30h21l4 6H27zm102-21H81l2 7h33zm-10 11H84l-1 6h24zm-10 10H82l-4 6h19z"/>
+ <path d="M62 0 82 10l-1 21-5 8-14 13-14-13-5-8-1-21z"/><path fill="#112238" d="M62 4 79 12l-1 18-5 8-11 10-11-10-5-8-1-18z"/>
+ <path d="m62 7 1.2 3 3.3.2-2.5 2 .8 3.2-2.8-1.8-2.8 1.8.8-3.2-2.5-2 3.3-.2z"/>
+ <text x="62" y="37" text-anchor="middle" font-family="Inter,sans-serif" font-size="22" font-weight="800">${level}</text></g></svg>`;
+function pilotProgress(xp) {
+  const a = rankAt(xp);
+  return `<span class="rating"><span><b>${a.title}</b><small>${xp.toLocaleString('en-US')}${a.next ? ' / ' + a.next.toLocaleString('en-US') : ''} XP</small></span><i><b style="width:${100 * a.progress}%"></b></i></span>`;
+}
+const storageNote = () =>
+  pilot.store ? '' : '<small class="localOnly">Progress lasts for this session only</small>';
 function showRoutes(from, again = false) {
+  if (!pilot) pilot = new PilotLog();
   dispatch = null;
-  options = journeyChoices(earth, from, recent);
-  $('#routeFrom').textContent = 'From ' + fieldName(earth, from) + '  ·  ' + planes[1].make;
-  $('#options').innerHTML = options
-    .map(
-      (r) =>
-        `<button data-action="${r.label.toLowerCase()}"><span>${r.label} flight<small>${r.name}</small></span><strong>${Math.round(r.startDistance / 1000)} km</strong>${icon('next')}</button>`
-    )
-    .join('');
+  options = pilot.contracts(journeyChoices(earth, from, recent));
+  const d = pilot.data;
+  $('#pilotBadge').innerHTML =
+    levelWings(rankAt(d.xp).level) +
+    pilotProgress(d.xp) +
+    `<span class="bookIcon">${icon('book')}<span>Logbook</span></span>`;
+  $('#routeFrom').innerHTML =
+    `${fieldName(earth, from)} <span>·</span> ${options.length} destinations ${storageNote()}`;
+  showBand(0);
   if (again) reset('routes');
   else {
     choose(1);
     display('routes');
   }
 }
+// Tiny travel posters use a different palette, skyline and shore for each field.
+function postcard(r, i) {
+  const themes = [
+    ['#2e8daa', '#ffe8aa', '#75acaa', '#347778', '#173e4c'],
+    ['#515599', '#ffb690', '#ae7294', '#714e7d', '#312e5b'],
+    ['#30598a', '#fac679', '#ce8664', '#a2523a', '#4a313c'],
+    ['#517baa', '#ebf9ff', '#99b5cc', '#39608a', '#152d52'],
+  ];
+  const [top, sky, far, mid, near] = themes[i % 4];
+  const seed = (n) => earth.hash(r.to.i, r.to.j, n + 722);
+  const ridge = (key, y, amp) =>
+    Array.from(
+      { length: 12 },
+      (_, n) => `${n * 10},${(y + Math.sin(n * 0.5 + key) * 4 - amp * seed(n + key)).toFixed(1)}`
+    ).join(' ');
+  let trees = '';
+  for (let j = 0; j < 23; j++) {
+    const x = j * 5,
+      h = 4 + seed(210 + j) * 14 + Math.abs(x - 54) * 0.23;
+    trees += `M${x} 67l4 -${h} 4 ${h}Z`;
+  }
+  return `<svg class="postcard" viewBox="0 0 110 66" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs><linearGradient id="sky${i}" x2="0" y2="1"><stop stop-color="${top}"/><stop offset=".65" stop-color="${sky}"/><stop offset="1" stop-color="${far}"/></linearGradient></defs>
+  <path fill="url(#sky${i})" d="M0 0h110v66H0z"/><circle fill="#fff3cc" cx="${22 + 62 * seed(12)}" cy="${15 + seed(14) * 11}" r="8"/>
+  <polygon fill="${far}" points="0,47 ${ridge(23, 36, 18)} 110,47"/>
+  <polygon fill="${mid}" points="0,47 ${ridge(15, 44, 18)} 110,47"/>
+  ${
+    i % 2
+      ? `<path d="M0 50 ${ridge(50, 52, 10).replaceAll(',', ' ')} 110 66H0Z" fill="${near}"/>`
+      : `<path d="M0 41H110V66H0z" fill="${far}"/><path d="M35 45h35m-9 3h16m-46 4h21m-2 4h20" stroke="${sky}" opacity=".75"/>`
+  }
+  <path d="${trees}" fill="${near}"/></svg>`;
+}
+function showBand(k) {
+  all('#routes .ranges button').forEach((b, i) => b.setAttribute('aria-pressed', k === i));
+  $('#options').innerHTML = options
+    .slice(k * perBand, (k + 1) * perBand)
+    .map((r, j) => {
+      const i = k * perBand + j;
+      return `<button data-trip="${i}">${postcard(r, j)}<span><b>${r.name}</b><small>${Math.round(r.startDistance / 1000)} km &nbsp;·&nbsp; Elev. ${Math.round(r.to.y)} m</small></span><strong>+${formatXP(r.reward)}</strong>${icon('next')}</button>`;
+    })
+    .join('');
+  selectRoute(k * perBand);
+}
+function selectRoute(i) {
+  routeIndex = i;
+  const r = options[i];
+  all('[data-trip]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.trip === i));
+  // Sample the actual terrain between runway centres. The arc is decorative.
+  const profile = [];
+  for (let k = 0; k <= 120; k++)
+    profile.push(
+      Math.max(0, earth.height(mix(r.from.x, r.to.x, k / 120), mix(r.from.z, r.to.z, k / 120)))
+    );
+  const peak = Math.round(Math.max(...profile));
+  r.peak = peak;
+  const line = profile
+    .map((v, j) => `${10 + 4 * j},${(54 - (v / Math.max(350, peak)) * 25).toFixed(1)}`)
+    .join(' ');
+  const hdg = String((360 + Math.round(r.bearing / rad)) % 360 || 360).padStart(3, '0');
+  $('#briefing').innerHTML =
+    `<div class="tripTop"><b>AE ${r.number}</b><span>${icon('party')}${r.count} · ${r.party}</span></div>
+    <div class="endpoints"><span>${r.departure}</span><span>${r.name}</span></div>
+    <svg class="sectionChart" viewBox="0 0 500 57" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="sectionFill" x2="0" y2="1"><stop stop-color="#60b0b8" stop-opacity=".72"/><stop offset="1" stop-color="#50a2ae" stop-opacity=".07"/></linearGradient></defs>
+    <path d="M10 55L${line}L490 55Z" fill="url(#sectionFill)" stroke="#79cbd3" stroke-opacity=".74" stroke-width="1.3"/>
+    <path d="M10 37Q250 -18 490 37" fill="none" stroke="#ffe2ba" stroke-width="1.7" stroke-dasharray="5 5"/>
+    <circle cx="10" cy="37" r="5" fill="#fff"/><circle cx="490" cy="37" r="5" fill="#ff883d"/>
+    <path d="M235 5l4-1 5 4h6l-6-9h5l9 9h7q8 3 0 5h-7l-9 9h-5l6-9h-6l-5 4h-4l3-6z" fill="#ff9858"/></svg>
+    <div class="journeyMeta"><span>Course ${hdg}°</span><span>Peak ~${peak.toLocaleString('en-US')} m</span><span>${r.bonus ? 'First visit +500' : 'Return visit'}</span></div>`;
+}
+function openLog(history = false) {
+  display('log');
+  const d = pilot.data,
+    rank = rankAt(d.xp),
+    dlg = $('#dialog');
+  dlg.className = 'dialog journal';
+  const table = history
+    ? d.log
+        .map(
+          (item) =>
+            `<li><span><b>${safeName(item.from)} → ${safeName(item.to)}</b><small>${item.count} · ${safeName(item.party)} · ${(item.distance / 1000).toFixed(1)} km</small></span><strong>+${formatXP(+item.earned)}</strong></li>`
+        )
+        .join('') || '<li>Complete a passenger flight to log it here.</li>'
+    : ranks
+        .map(
+          ([xp, title, group], i) =>
+            `<li class="${i === rank.tier ? 'current' : i < rank.tier ? 'promoted' : ''}">${levelWings(i + 1)}<span><b>${title}</b><small>${group}</small></span><strong>${i < rank.tier ? 'Reached' : i === rank.tier ? 'Current' : formatXP(xp)}</strong></li>`
+        )
+        .join('');
+  dlg.innerHTML = `<header><button class="icon" aria-label="Back to departures" data-action="back">${icon('arrow', 'back')}</button><h2>Pilot logbook</h2></header>
+    <div class="statsRow"><span>Flights<b>${d.legs}</b></span><span>Passengers<b>${d.people}</b></span><span>Distance<b>${(d.metres / 1000).toFixed(1)} km</b></span><span>XP<b>${d.xp.toLocaleString('en-US')}</b></span></div>
+    <div class="ranges"><button data-action="log" aria-pressed="${!history}">Pilot ranks</button><button data-action="history" aria-pressed="${history}">Recent flights</button></div>
+    <ul>${table}</ul>${storageNote()}`;
+  dlg.scrollTop = 0;
+}
+function safeName(s) {
+  return String(s).replace(/[<>&]/g, '');
+}
 function arrival() {
   const dlg = $('#dialog'),
-    r = flight.route;
-  dlg.className = 'dialog compact';
-  dlg.innerHTML = `<h2>Flight completed</h2><p class="delivered">Passengers safely delivered.</p>
-  <div class="arrival"><div>Departure<b>${r.departure}</b></div><div>Arrival<b>${r.name}</b></div>
-  <div>Distance flown<b>${(r.trackLength / 1000).toFixed(1)} km</b></div><div>Flight duration<b>${stamp(r.duration)}</b></div></div>
-  <div class="buttons">${button('continue', 'Continue flying', 'plane', true)}${button('home', 'Main menu', 'home')}</div>`;
+    r = flight.route,
+    { after, before, xp, earned, bonus } = r.receipt;
+  const promoted = after.level > before.level;
+  dlg.className = 'dialog receipt' + (promoted ? ' celebrate' : '');
+  dlg.innerHTML = `<div class="kicker">${r.departure} &nbsp; → &nbsp; ${r.name}</div>
+    <h2>Flight completed</h2><p>${r.count} passengers delivered · ${(r.trackLength / 1000).toFixed(1)} km · ${stamp(r.duration)}</p>
+    <div class="payout"><span>+${formatXP(earned)}</span><small>${bonus ? 'Includes 500 XP for your first visit' : 'Flight reward'}</small></div>
+    <div class="promotion">${levelWings(after.level)}${pilotProgress(xp)}</div>
+    <div class="awardNote">${promoted ? `<b>Promoted to Level ${after.level}!</b> Now flying ${after.group.toLowerCase()}.` : after.next ? `${formatXP(after.next - xp)} to ${ranks[after.tier + 1][1]}` : 'Highest pilot rank reached'} ${storageNote()}</div>
+    <nav class="buttons">${button('continue', 'Continue flying', 'plane', true)}
+      <div class="twoActions"><button data-action="replay">${icon('return')}Replay arrival</button><button data-action="home">${icon('home')}Main menu</button></div>
+    </nav>`;
   dlg.scrollTop = 0;
+}
+
+function beginArrival() {
+  if (!flight?.route?.receipt) return;
+  display('unloading');
+  const r = flight.route;
+  if (!arrivalScene) arrivalScene = new Arrivals(flight, airframe);
+  arrivalScene.time = 0;
+  $('#welcome').innerHTML =
+    `<div class="kicker">Arrived · AE ${r.number}</div><h2>${r.name}</h2><b>+${formatXP(r.receipt.earned)}</b>`;
+  $('#groupTitle').textContent = r.party;
+  audio.arrive(cfg);
+  arrivalScene.draw(0);
+}
+function finishArrival() {
+  if (state !== 'unloading') return;
+  display('complete');
+  if (flight.route.receipt.after.level > flight.route.receipt.before.level) audio.promote(cfg);
+  else audio.hush();
 }
 const markerPoint = new V(),
   markerFacing = new V();
@@ -1028,10 +1225,12 @@ function navigation(f) {
   const bottom = Math.max(top, h * (inside ? 0.39 : 0.415));
 
   const direction = r.landed
-    ? 'Brake to stop'
+    ? r.stopped > 0
+      ? 'Parked · Unloading soon'
+      : 'Brake to stop'
     : onRunway
       ? f.ground
-        ? 'Land on runway'
+        ? 'Take off and land here'
         : 'Runway'
       : near
         ? 'RWY ' + (f.pos.z < a.z ? '18' : '36') + ' · ' + Math.round(a.y) + ' m'

@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#0b1827" />
     <title>Endless Pilot Simulator</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=4" />
   </head>
   <body>
     <svg
@@ -76,6 +76,9 @@
         <symbol id="home" viewBox="0 0 24 24">
           <path d="m2 11 10-8 10 8m-17-2v12h5v-6h4v6h5V9" />
         </symbol>
+        <symbol id="book" viewBox="0 0 24 24"><path d="M6 3h13v18H6q-2 0-2-2V5q0-2 2-2zm2 0v18m3-13h5m-5 4h4"/></symbol>
+        <symbol id="party" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 7m1 2q5 1 5 6"/></symbol>
+        <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
       </defs>
     </svg>
     <canvas id="world" aria-label="3D flight view"></canvas>
@@ -117,19 +120,41 @@
         </button>
         <button data-action="transport">
           <svg class="modeIcon"><use href="#route" /></svg
-          ><span>Passenger Transport<small>Transport passengers safely between airports.</small></span
+          ><span>Passenger Transport<small>Fly new routes, earn XP and rise through the ranks.</small></span
           ><svg><use href="#next" /></svg>
         </button>
       </div>
     </section>
-    <section class="layer dispatch" id="routes" hidden>
-      <button data-action="back" class="icon exit" aria-label="Back">
-        <svg class="back"><use href="#arrow" /></svg>
-      </button>
-      <div class="choices">
-        <h2>Choose a journey</h2>
-        <p id="routeFrom"></p>
-        <div id="options"></div>
+    <section class="layer" id="routes" hidden>
+      <header class="dispatchTop">
+        <button data-action="back" class="icon" aria-label="Back to flight modes">
+          <svg class="back"><use href="#arrow"/></svg>
+        </button>
+        <span class="kicker">Passenger transport</span>
+        <button data-action="log" id="pilotBadge" aria-label="Open pilot logbook"></button>
+      </header>
+      <div id="board">
+        <div id="schedule">
+          <h2>Departures</h2>
+          <p id="routeFrom"></p>
+          <div class="ranges" role="group" aria-label="Flight length">
+            <button data-action="short">Short</button>
+            <button data-action="medium">Medium</button>
+            <button data-action="long">Long</button>
+          </div>
+          <div id="options"></div>
+        </div>
+        <article id="itinerary">
+          <div id="briefing"></div>
+          <button class="hot" data-action="launch">Start flight<svg><use href="#arrow"/></svg></button>
+        </article>
+      </div>
+    </section>
+    <section class="layer" id="unloading" hidden>
+      <div id="welcome"></div>
+      <div class="arrivalStrip">
+        <div><span id="groupTitle"></span><strong id="exited"></strong></div>
+        <button data-action="skip">Skip<svg><use href="#next"/></svg></button>
       </div>
     </section>
     <section id="hangar" class="layer" hidden>
@@ -228,16 +253,17 @@
       );
     </script>
     <script src="vendor/three.min.js"></script>
-    <script src="flight.js?v=3"></script>
-    <script src="world.js?v=3"></script>
-    <script src="shaders.js?v=3"></script>
-    <script src="mesh.js?v=3"></script>
-    <script src="renderer.js?v=3"></script>
-    <script src="aircraft.js?v=3"></script>
-    <script src="cockpit.js?v=3"></script>
-    <script src="audio.js?v=3"></script>
-    <script src="routes.js?v=3"></script>
-    <script src="effects.js?v=3"></script>
-    <script src="main.js?v=3"></script>
+    <script src="flight.js?v=4"></script>
+    <script src="world.js?v=4"></script>
+    <script src="shaders.js?v=4"></script>
+    <script src="mesh.js?v=4"></script>
+    <script src="renderer.js?v=4"></script>
+    <script src="aircraft.js?v=4"></script>
+    <script src="cockpit.js?v=4"></script>
+    <script src="audio.js?v=4"></script>
+    <script src="routes.js?v=4"></script>
+    <script src="effects.js?v=4"></script>
+    <script src="arrival.js?v=4"></script>
+    <script src="main.js?v=4"></script>
   </body>
 </html>
