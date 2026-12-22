@@ -19,6 +19,7 @@ const cfg = {
   cycle: 1,
   weather: 0,
   turb: true,
+  motion: !matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
 try {
   let saved = JSON.parse(localStorage.getItem(storageKey));
@@ -239,6 +240,7 @@ function settingsPage(i) {
     () =>
       field('sensitivity', 'Flight sensitivity', false, 0.35, 1.4) +
       field('camera', 'Look sensitivity', false, 0.25, 2) +
+      field('motion', 'Camera motion and lightning') +
       field('invert', 'Invert pitch') +
       field('invertCam', 'Invert vertical look') +
       field('touch', 'Touch controls', ['Automatic', 'Always on', 'Off']),
@@ -282,7 +284,7 @@ function page(which) {
     ];
     if (flight?.route)
       dlg.innerHTML +=
-        '<div class="guide"><b>Passenger Transport</b> &nbsp; Fly toward the diamond. The arrow points toward the airport from your current view. On approach, the marker shows the runway and its elevation. Touch down on the marked runway and brake to a complete stop for one second to earn XP. The logbook in Departures shows your promotions.</div>';
+        '<div class="guide"><b>Passenger Transport</b> &nbsp; Fly toward the diamond. The arrow points toward the airport from your current view. On approach, the marker shows the runway and its elevation. Touch down on the marked runway and brake to a complete stop for one second to earn XP. Two red and two white approach lights indicate the target slope. The logbook in Departures shows your promotions.</div>';
     dlg.innerHTML +=
       '<div class="keys">' +
       rows
@@ -812,6 +814,7 @@ function flightDraw(dt, init = false) {
       .normalize();
     cam.lookAt(aim.copy(anchor).addScaledVector(cam.up, 0.066 * size));
   }
+  airframeMotion(f, inside, dt, init);
   lighting(hours, wet, environmentT, cam.position.y, clouds);
   if (cfg.weather === 4) U.underCloud = 0;
   U.beamPower = (1 - U.daylight) * f.gear;

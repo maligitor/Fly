@@ -343,11 +343,24 @@ function rebuildLots(root, ruins) {
     ];
     const wall = colour(
       a.kind === 1 ? '9cb0bb' : a.kind === 4 ? 'a5a7a3' : color,
-      a.kind === 4 ? 0 : 1
+      a.kind === 4 ? 0 : a.kind === 1 ? 2 : a.h > 43 ? 3 : 1
     );
     const top = Y + a.h;
     if (a.kind === 3) {
-      b.box('344657', X, top - 3, Z, a.w, 6, a.d).box('c7c2ac', X, top, Z, a.w + 2, 1, a.d + 2);
+      b.box(colour('405464', 3), X, top - 3, Z, a.w, 6, a.d).box(
+        'c7c2ac',
+        X,
+        top,
+        Z,
+        a.w + 2,
+        1,
+        a.d + 2
+      );
+      b.box('e3ddca', X, top - 5.9, Z, a.w + 2, 0.25, a.d + 2);
+      for (let s of [-1, 1]) {
+        b.rod('a9aa9d', [X + 7 * s, top, Z - 3], [X + 7 * s, top + 6, Z - 3], 0.11, 0.064, 6);
+        b.box('344958', X + 7 * s, top + 4.35, Z - 3, 2.64, 0.68, 0.47);
+      }
       b.rod('d3d0bf', [X, top, Z], [X, top + 11, Z], 0.36);
       continue;
     }
@@ -359,11 +372,45 @@ function rebuildLots(root, ruins) {
       for (let s of [-1, 1])
         b.box('9da9ae', X, top + 2, Z + s * a.d * 0.25, a.w + 3, 1, a.d * 0.51, s * 0.092);
     } else if (a.kind === 1) {
-      for (let j = -a.d / 2 + 12; j < a.d / 2; j += 30)
-        b.box('dadcd8', X - a.w * 0.51, Y + 5, Z + j, 15, 4, 4);
-    } else if (a.h > 22) b.box('69777f', X, top + 1.1, Z, a.w * 0.4, 2, a.d * 0.4);
+      if (a.w > 50)
+        for (let j = -a.d / 2 + 17; j < a.d / 2; j += 42) {
+          const gate = X - a.w / 2;
+          b.box(colour('dadcd8', 2), gate - 9, Y + 5.35, Z + j, 18, 3.5, 3.44);
+          b.box('6e7d85', gate - 9, Y + 7.13, Z + j, 18, 0.32, 3.6);
+          b.box('34414b', gate - 18, Y + 5.32, Z + j, 1.26, 3.88, 3.9);
+          b.rod('747e82', [gate - 15, Y, Z + j], [gate - 15, Y + 3.6, Z + j], 0.41, 0.41, 7);
+        }
+    } else if (a.kind === 0) {
+      const style = earth.hash(a.x, a.z, 133);
+      if (a.h > 22) {
+        b.box('69777f', X, top + 1.1, Z, a.w * 0.4, 2, a.d * 0.4);
+        if (a.h > 58) {
+          b.box('a4a59e', X, top + 2.64, Z, a.w * 0.24, 1.44, a.d * 0.22);
+          if (style > 0.58) b.box('98a0a4', X, top + 6.92, Z, 0.35, 8, 0.34);
+        }
+      } else if (style > 0.42) {
+        const roof = ['915542', '6c6463', '535762', '7d4332', '565764'][
+          Math.floor(earth.hash(a.x, a.z, 32) * 5)
+        ];
+        for (let s of [-1, 1])
+          b.box(
+            roof,
+            X,
+            top + 0.61 + a.d * 0.031,
+            Z + s * a.d * 0.25,
+            a.w + 1.05,
+            0.29,
+            a.d * 0.527,
+            s * 0.129
+          );
+      }
+    }
   }
   data.structures = b.mesh(root, GFX.city);
+  if (data.structures) {
+    data.structures.layers.enable(6);
+    localDirty = true;
+  }
   if (airport) {
     if (data.lamps) freeTree(data.lamps);
     data.lamps = lightDots(
@@ -421,6 +468,7 @@ function airportModel(a) {
     b.box('dddace', 232, 20, z, 1, 1, 6);
   }
   stripe(ground, 427, 0, 12, a.len * 0.77);
+  dressAirfield(r, b, a, stripe);
   b.mesh(r, GFX.city);
   buildingBatch(r, a.objects, a.x, a.y, a.z, a);
   return r;

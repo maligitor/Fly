@@ -83,6 +83,7 @@ void main(){
    a*=kind==9.?1.35:smoothstep(.13,.69,n)*1.24;
    a*=smoothstep(-.27,.22,altitude);
  }
+ if(kind==12.){c=lit*vec3(.96,.97,.99);a*=smoothstep(.07,.81,n);}
  if(kind==2.){c=lit*vec3(.79,.646,.439);a*=.48;}
  if(kind==6.){c=lit*vec3(.39,.46,.166);a*=.83;}
  if(kind==3.){
@@ -104,6 +105,7 @@ void main(){
 class Effects {
   constructor() {
     this.scene = new THREE.Scene();
+    this.vapour = new Vapour(this.scene);
     // Reserve 192 slots for long foam trails so short-lived spray cannot erase them.
     this.pool = Array.from({ length: 640 + 192 }, () => ({ p: vec(), v: vec(), life: 0 }));
     this.live = [];
@@ -172,6 +174,8 @@ class Effects {
     this.clear();
   }
   clear() {
+    this.vapour.clear();
+    this.landingPulse = this.sprayTimer = 0;
     for (const o of this.debris) freeTree(o.mesh);
     this.debris.length = this.live.length = 0;
     this.chunks.count = this.chunkCursor = this.fires.length = 0;
@@ -496,7 +500,7 @@ class Effects {
     b.v.multiplyScalar(
       Math.exp(-dt * (k === 4 ? 0.37 : k === 3 ? 1.5 : k === 9 || k === 10 ? 0.34 : 0.75))
     );
-    b.v.y += dt * (k === 4 ? 2.7 : k === 3 ? 4 : k === 2 ? 0.17 : -9.81);
+    b.v.y += dt * (k === 4 ? 2.7 : k === 3 ? 4 : k === 2 ? 0.17 : k === 12 ? 0.47 : -9.81);
     if ((k === 0 || k === 9 || k === 10) && b.p.y < 0) b.life = 0;
   }
   burst(f, aircraft) {
@@ -770,11 +774,44 @@ class Effects {
     cam.lookAt(look);
     cam.quaternion.slerp(this.startRot, 1 - fade);
   }
+  tyres(f, dt) {
+    this.sprayTimer -= dt;
+    const contact = f.touchdown > this.landingPulse;
+    this.landingPulse = f.touchdown;
+    if (!f.ground || f.gear < 0.64 || f.groundSpeed < 14 || f.surface !== 'pavement') return;
+    const wet = U.wetGlass * clamp(f.groundSpeed / 52);
+    if (!contact && (this.sprayTimer > 0 || wet < 0.12)) return;
+    this.sprayTimer = 0.038;
+    const axle = [-1.12, 2.31, 0.82][f.id],
+      width = [1, 3.61, 1.126][f.id];
+    for (let side = -1; side <= 1; side += 2) {
+      const x = f.pos.x + side * f.right.x * width - f.forward.x * axle;
+      const z = f.pos.z + side * f.right.z * width - f.forward.z * axle;
+      for (let i = 0; i < (contact ? 9 : 2); i++) {
+        const drift = Math.random() * 2.4,
+          speed = f.groundSpeed * (contact ? 0.21 : 0.12) * Math.random();
+        this.spawn(
+          12,
+          x,
+          f.pos.y - f.p.gear + 0.21,
+          z,
+          side * f.right.x * drift + speed * f.forward.x,
+          0.43 + Math.random() * 1.62,
+          side * f.right.z * drift + speed * f.forward.z,
+          0.82 + Math.random() * 0.98,
+          contact ? 1.53 : 0.57,
+          contact ? 0.67 : 0.41 * wet
+        );
+      }
+    }
+  }
   update(f, dt) {
     this.time += dt;
     this.updateScars(f);
     if (this.chunks.count || this.fires.length) this.wreckage(dt);
     for (const b of this.pool) if (b.life > 0) this.move(b, dt);
+    this.vapour.update(f, dt, this.time, this.blast);
+    if (!this.blast) this.tyres(f, dt);
     for (const wave of U.waves) wave.z += dt;
     if (!this.blast && f.id === 2) this.rounds(f);
     for (const event of f.contacts) this.contact(event, f.clock - event.clock);

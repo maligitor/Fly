@@ -81,8 +81,12 @@ let uniforms = {},
   renderFactor = 1,
   skyRT,
   frameRT,
+  brightRT,
+  bloomRT,
+  scatterPass,
   reflectionRT,
   groundRT,
+  buildingRT,
   hullRT,
   clock = 0;
 let failedShader = false;
@@ -131,7 +135,21 @@ function initGL(canvas) {
   grain.minFilter = THREE.LinearMipmapLinearFilter;
   skyRT = target();
   frameRT = target(true);
+  brightRT = target();
+  bloomRT = target();
+  scatterPass = new THREE.Scene();
+  const blur = new THREE.ShaderMaterial({
+    vertexShader: quadVert,
+    fragmentShader: diffuseLight,
+    uniforms: { source: { value: null }, direction: { value: new THREE.Vector2() }, cut: { value: 0 } },
+    depthTest: false,
+    depthWrite: false,
+  });
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blur);
+  screen.frustumCulled = false;
+  scatterPass.add(screen);
   groundRT = target(true);
+  buildingRT = target(true);
   hullRT = target(true);
   reflectionRT = target(true);
   const params = {
@@ -175,7 +193,23 @@ function initGL(canvas) {
     vapor,
     skyMap: skyRT.texture,
     frameMap: frameRT.texture,
+    bloomMap: bloomRT.texture,
+    viewCentre: new THREE.Vector2(),
+    solarSpot: vec(),
+    throughGlass: new THREE.Matrix3(),
+    windowState: new THREE.Vector4(),
+    wetGlass: 0,
+    wiper: 0,
+    flashSky: 0,
+    aircraftType: 0,
+    airframeSurface: 0,
+    topography: surfaceMap(),
+    stripInfo: vec(),
+    airSpeed: 0,
     groundDepth: groundRT.depthTexture,
+    buildingDepth: buildingRT.depthTexture,
+    buildingMatrix: new THREE.Matrix4(),
+    buildingPixel: -1,
     hullDepth: hullRT.depthTexture,
     groundMatrix: new THREE.Matrix4(),
     hullMatrix: new THREE.Matrix4(),
@@ -239,6 +273,7 @@ function resize() {
   gpu.domElement.style.cssText = 'width:100%;height:100%';
   U.screenSize.set(width, height);
   frameRT.setSize(width, height);
+  for (const rt of [brightRT, bloomRT]) rt.setSize(Math.max(2, width >> 2), Math.max(2, height >> 2));
   skyRT.setSize(Math.ceil(width * level.sky), Math.ceil(height * level.sky));
   reflectionRT.setSize(
     Math.max(4, Math.ceil(width * level.water)),
@@ -256,10 +291,17 @@ function preset(q) {
   U.groveRange = level.radius;
   U.detail = q / 3;
   groundRT.setSize(Math.max(4, level.shadows), Math.max(4, level.shadows));
+  const local = [4, 768, 1536, 2048][q];
+  buildingRT.setSize(local, local);
   hullRT.setSize(level.plane, level.plane);
   frameRT.dispose();
   frameRT.samples = Math.min(level.aa, gpu.capabilities.maxSamples || 0);
   resize();
+}
+// A distant storm illuminates the cloud base. The sound arrives later.
+function stormAt(t) {
+  const cycle = Math.floor(t / 23);
+  return (t % 23) - (5 + earth.hash(cycle, 89) * 9);
 }
 function lighting(hours, weather, time, y, clouds) {
   const a = ((hours - 6) * Math.PI) / 12;
@@ -269,6 +311,12 @@ function lighting(hours, weather, time, y, clouds) {
   const dusk = (U.dusk = Math.exp(-((alt - 0.049) ** 2) / 0.029) * (0.96 - weather * 0.54));
   U.cover = clouds;
   U.rain = weather;
+  const fog = cfg.weather === 4;
+  U.wetGlass = fog ? 0 : clamp((weather - 0.41) * 2.3);
+  U.flashSky =
+    cfg.motion && weather > 0.84 && !fog
+      ? Math.exp(-((stormAt(time) / 0.42) ** 2)) * 0.54 * clamp((weather - 0.84) * 9)
+      : 0;
   U.clockTime = time;
   U.underCloud = 1 - earth.smooth(2200, 3180, y);
   U.eyeY = y;
@@ -301,8 +349,17 @@ function lighting(hours, weather, time, y, clouds) {
     .set(0.13, 0.169, 0.245)
     .lerp(vec(0.454, 0.509, 0.599), light)
     .lerp(vec(0.441, 0.395, 0.441), dusk * 0.6);
+  U.ambient.multiplyScalar(1 - 0.116 * light - 0.23 * weather);
+  U.ambient.addScaledVector(lightScatter, U.flashSky);
+  U.lightTint.multiplyScalar(1 - 0.078 * light);
+  U.lightTint.x *= 1 + 0.085 * dusk;
+  U.lightTint.z *= 1 - 0.09 * dusk;
+  U.skyTop.multiplyScalar(1 - 0.14 * light);
   U.farLimit = level.distance * (1 + clamp(y / 10700) * 0.82);
 }
+const lightScatter = vec(0.51, 0.653, 0.86);
+const glassRotation = new Q(),
+  glassAxes = new THREE.Matrix4();
 const shadowCam = new THREE.OrthographicCamera(),
   depthMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
 function projectDepth(scene, t, m, at, r, dist) {
@@ -325,6 +382,9 @@ function projectDepth(scene, t, m, at, r, dist) {
   scene.overrideMaterial = null;
   scene.background = bg;
 }
+let lastDistrict = vec(1e8),
+  lastAngle = vec(1e8),
+  localDirty = true;
 let lastGround = vec(1e8),
   lastSun = vec(1e8);
 const menuShadow = new THREE.Matrix4(),
@@ -335,7 +395,8 @@ const mirror = new THREE.PerspectiveCamera(),
 function render(focus, size, inside, model, menu = false, near = 0.028) {
   frame++;
   gpu.info.reset();
-  cam.near = Math.min(84, Math.max(0.47, cam.position.y * 0.00047));
+  const agl = menu ? 600 : flight?.clearance || 0;
+  cam.near = clamp(agl * 0.023, 0.47, 20);
   cam.far = U.farLimit * 1.42;
   cam.updateMatrixWorld();
   cam.updateProjectionMatrix();
@@ -343,6 +404,35 @@ function render(focus, size, inside, model, menu = false, near = 0.028) {
   U.viewAxes.setFromMatrix4(cam.matrixWorld);
   let tangent = Math.tan(cam.fov * rad * 0.5);
   U.viewScale.set(cam.aspect * tangent, tangent);
+  U.viewCentre.set(
+    cam.view?.enabled ? cam.view.offsetX / cam.view.fullWidth : 0,
+    cam.view?.enabled ? cam.view.offsetY / cam.view.fullHeight : 0
+  );
+  U.viewCentre.y *= -1;
+  const spot = U.solarSpot.copy(U.sun).multiplyScalar(6000).add(cam.position).project(cam);
+  const fadeSun =
+    earth.smooth(-0.04, 0.02, U.sun.y) *
+    (1 - U.rain) *
+    clamp((1 - Math.max(Math.abs(spot.x), Math.abs(spot.y))) * 7);
+  spot.set(spot.x * 0.5 + 0.5, spot.y * 0.5 + 0.5, spot.z > 1 ? 0 : fadeSun);
+  const f = menu ? null : flight;
+  const strip = earth.closest(cam.position.x + origin.x, cam.position.z + origin.z);
+  for (const airport of streamer.strips.values()) updateAirfield(airport, cam.position);
+  U.stripInfo.set(strip.x - origin.x, strip.z - origin.z, strip.len * 0.5);
+  U.windowState.set(
+    f ? clamp(f.speed / 160) : 0,
+    inside && f ? f.id + 1 : 0,
+    f ? Math.sin(f.bank) : 0,
+    0
+  );
+  if (inside && f) {
+    glassRotation.copy(f.q).invert().multiply(cam.quaternion);
+    U.throughGlass.setFromMatrix4(glassAxes.makeRotationFromQuaternion(glassRotation));
+  }
+  U.wiper = inside && f?.id === 1 ? earth.smooth(0.05, 0.48, U.wetGlass * U.underCloud) : 0;
+  U.aircraftType = selected;
+  U.airSpeed = f ? f.speed : 0;
+  U.airframeSurface = 0;
   U.offset.set(origin.x % 4194304, origin.z % 4194304);
   U.cloudOffset.set(origin.x % (64 / 0.00039), origin.z % (64 / 0.00039));
   gpu.setRenderTarget(skyRT);
@@ -359,6 +449,25 @@ function render(focus, size, inside, model, menu = false, near = 0.028) {
     for (let a of streamer.objs.values()) a.visible = true;
     lastGround.copy(focus);
     lastSun.copy(U.lightDir);
+  }
+  // The wide mountain map has metre-scale texels. Render a second cached
+  // map just for nearby buildings, without tree billboards or point lights.
+  U.buildingPixel = -1;
+  if (level.shadows && !menu && focus.y < 2720 && U.daylight > 0.09) {
+    if (
+      frame === 1 ||
+      localDirty ||
+      lastDistrict.distanceToSquared(focus) > 168 ** 2 ||
+      lastAngle.distanceToSquared(U.lightDir) > 0.00019
+    ) {
+      shadowCam.layers.set(6);
+      projectDepth(worldScene, buildingRT, U.buildingMatrix, focus, 1312, 3260);
+      shadowCam.layers.set(0);
+      lastDistrict.copy(focus);
+      lastAngle.copy(U.lightDir);
+      localDirty = false;
+    }
+    U.buildingPixel = 1 / buildingRT.width;
   }
   U.texel.set(level.shadows ? 1 / level.shadows : -1, -1);
   if (!inside && model.root.visible) {
@@ -414,16 +523,37 @@ function render(focus, size, inside, model, menu = false, near = 0.028) {
   // In a skim, share the sea depth buffer. Submerged wheels and wings must
   // disappear behind the surface, with the spray able to pass in front.
   const waterPass = !menu && !inside && flight?.overWater && flight.pos.y < 36;
-  if (waterPass) gpu.render(planeScene, cam);
-  if (!menu && effects && (effects.live.length || effects.debris.length || effects.chunks.count))
+  if (waterPass) {
+    U.airframeSurface = 1;
+    gpu.render(planeScene, cam);
+  }
+  if (
+    !menu &&
+    effects &&
+    (effects.live.length || effects.debris.length || effects.chunks.count || effects.vapour.active)
+  )
     gpu.render(effects.scene, cam);
   view.copy(cam);
   // The apron camera sits farther back. Its larger near distance keeps thin trim distinct.
-  view.near = near;
+  view.near = inside ? near : Math.max(0.38, near);
   view.far = 210;
   view.updateProjectionMatrix();
   gpu.clearDepth();
+  U.airframeSurface = inside || arrivalScene ? 0 : 1;
   if (!waterPass) gpu.render(inside ? panelScene : planeScene, view);
+  if (quality > 0) {
+    const shader = scatterPass.children[0].material.uniforms;
+    shader.source.value = frameRT.texture;
+    shader.direction.value.set(1 / brightRT.width, 0);
+    shader.cut.value = 1;
+    gpu.setRenderTarget(brightRT);
+    gpu.render(scatterPass, screenCam);
+    shader.source.value = brightRT.texture;
+    shader.direction.value.set(0, 1 / bloomRT.height);
+    shader.cut.value = 0;
+    gpu.setRenderTarget(bloomRT);
+    gpu.render(scatterPass, screenCam);
+  }
   gpu.setRenderTarget(null);
   gpu.clear();
   gpu.render(finishScene, screenCam);
@@ -434,6 +564,7 @@ function makeTile(spec, data) {
   if (spec.type === 'town') {
     m = new THREE.Group();
     buildingBatch(m, data.boxes, spec.x, 0, spec.z);
+    plantLots(data, spec);
     if (data.trees.length) {
       const g = new THREE.InstancedBufferGeometry(),
         square = new THREE.PlaneGeometry(1, 1);

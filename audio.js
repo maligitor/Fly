@@ -61,6 +61,12 @@ class SoundStage {
     this.id = id;
     let e = this.engine,
       w = this.world;
+    this.lastClock = this.joint = this.lastLanding = 0;
+    this.thunderPhase = null;
+    this.vortex = this.route(w, 'noise', 320, 'bandpass', 0.92);
+    this.patter = this.route(w, 'noise', 1780, 'bandpass', 1.83);
+    this.stallHorn = this.route(w, 'triangle', 741);
+    this.beat = this.route(e, 'sine', 140);
     this.bass = this.route(e, 'noise', 208);
     this.whine = this.route(e, 'noise', 590, 'bandpass', 1.34);
     this.roar = this.route(e, 'noise', 136);
@@ -126,6 +132,49 @@ class SoundStage {
     this.adjust(this.motor, turning ? 0.066 : 0, 300, 149 - 47 * f.gear);
     const thud = Math.max(f.touchdown, this.previous && !turning ? 0.59 : 0);
     this.to(this.thump.vol.gain, thud * 1.24, thud ? 0.014 : 0.13);
+    // Detuned twin fans, gear drag and turbulent air moving over the fuselage.
+    this.adjust(
+      this.beat,
+      this.id === 1 ? 0.043 * t : 0.019 * t,
+      640,
+      this.id === 1 ? 116.8 + 197 * t : this.id === 2 ? 83 + 146 * t : 52 + 108 * t
+    );
+    const buffet = f.ground ? 0 : clamp((Math.abs(f.load - 1) - 0.5) * 0.48);
+    this.adjust(this.vortex, v * (0.12 * f.gear + 0.28 * buffet) * (inside ? 0.78 : 1), 255 + v * 383);
+    const patter = 0.58 + 0.27 * Math.sin(19 * f.clock) + 0.15 * Math.sin(41 * f.clock);
+    this.adjust(this.patter, wet * patter * (inside ? 0.132 : 0.071), 1700 + v * 1100);
+    const alert = inside && f.stall && !f.assisting && !f.waterTime && !f.ground && f.clearance > 9;
+    this.adjust(
+      this.stallHorn,
+      alert && f.clock % 1.62 < 0.66 && f.clock % 0.27 < 0.18 ? 0.047 : 0,
+      1250,
+      736
+    );
+    const dt = clamp(f.clock - this.lastClock, 0, 0.16);
+    this.lastClock = f.clock;
+    if (this.previous && !turning) {
+      this.burst('noise', 890, 115, 0.29, 0.19);
+      this.burst('sine', 125, 63, 0.115, 0.26, 0.062);
+    }
+    if (f.ground && f.surface === 'pavement') {
+      this.joint += dt * f.groundSpeed;
+      if (this.joint > 23) {
+        this.joint %= 23;
+        this.burst('noise', 211, 63, clamp(f.groundSpeed / 52) * 0.39, 0.134);
+      }
+      if (f.touchdown > this.lastLanding && f.groundSpeed > 17) {
+        this.burst('noise', 2910, 537, 0.33, 0.43);
+        this.burst('sine', 1069, 383, 0.085, 0.28);
+      }
+    }
+    this.lastLanding = f.touchdown;
+    const phase = stormAt(environmentT);
+    if (wet > 0.8 && this.thunderPhase !== null && this.thunderPhase < 2.64 && phase >= 2.64) {
+      this.burst('noise', 268, 48, 1.62, 3.59);
+      this.burst('noise', 134, 57, 1.87, 4.7, 0.37);
+      this.burst('noise', 207, 55, 0.74, 2.7, 1.18);
+    }
+    this.thunderPhase = phase;
     this.previous = turning;
   }
   burst(kind, start, end, gain, duration, delay = 0) {

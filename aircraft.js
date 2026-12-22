@@ -22,6 +22,7 @@ function aircraft(id) {
     wheels = [],
     lights = [];
   let disk;
+  const flaps = [];
   function hinge(x, y, z, axis, kind, scale, fn) {
     const g = group(root, x, y, z),
       m = new Builder();
@@ -543,7 +544,41 @@ function aircraft(id) {
       }
       b.oval(white, s * 1.66, -0.911, 0.33, 0.72, 0.776, 5.59, 32);
       b.rod(steel, [4.32 * s, -0.701, 4.3], [10.67 * s, -0.17, 5.9], 0.027);
-      blade(s, 10.5, 5.925, -0.172, 6.55, 0.71, white);
+      // The hinge line follows both sweep and dihedral of the tapered outer panel.
+      hinge(10.52 * s, -0.197, 5.831, 'x', 'z', -0.329 * s, (m) =>
+        m.foil(
+          colour('d4dade', 0.53),
+          [
+            [0, 0, 0, 0.584, 0.071],
+            [3.5, 0.487, 0.043, 0.438, 0.055],
+            [6.64, 0.938, 0.11, 0.185, 0.031],
+          ],
+          s
+        )
+      );
+      moving[moving.length - 1].hingeAxis = vec(6.64, s * 0.938, s * 0.11).normalize();
+      const flap = group(root, s * 4.21, -0.732, 4.284);
+      new Builder()
+        .foil(
+          colour('dce1e5', 0.54),
+          [
+            [0, 0, 0, 1.11, 0.119],
+            [3.28, 0.26, 0.776, 0.955, 0.103],
+            [6.25, 0.541, 1.518, 0.596, 0.073],
+          ],
+          s
+        )
+        .mesh(flap, GFX.metal);
+      flaps.push({ flap, axis: vec(6.25, s * 0.541, s * 1.518).normalize(), angle: 0 });
+      for (let j = 0; j < 4; j++) {
+        const frac = j / 4;
+        b.rod(
+          steel,
+          [s * (4.21 + 6.25 * frac), -0.75 + 0.54 * frac, 4.12 + 1.52 * frac],
+          [s * (4.21 + 6.25 * frac), -0.75 + 0.54 * frac, 4.46 + 1.52 * frac],
+          0.048
+        );
+      }
       // High bypass fans, diffuser lips, pylons, spinner and exhaust cones.
       const x = 5.74 * s,
         y = -1.831,
@@ -896,11 +931,39 @@ function aircraft(id) {
   }
   const shell = b.mesh(root, GFX.metal);
   const flares = lightDots(root, lights);
+  const jetGlow = id === 2 ? turbineGlow(root) : null;
+  const bulbs = flares.geometry.attributes.color,
+    tint = bulbs.array.slice();
   const parts = { root, shell, moving, props, trucks, doors, wheels, lights: flares };
   parts.animate = function (dt, f, preview = false) {
-    for (let { g, axis, kind, scale } of moving) g.rotation[axis] = scale * (f ? f.input[kind] : 0);
+    for (const { g, axis, kind, scale, hingeAxis } of moving) {
+      const angle = scale * (f ? f.input[kind] : 0);
+      if (hingeAxis) g.quaternion.setFromAxisAngle(hingeAxis, angle);
+      else g.rotation[axis] = angle;
+    }
     const engine = f ? f.engine : 0.44,
       gear = f ? f.gear : 1;
+    for (const control of flaps) {
+      const wanted = f ? f.gear * (f.ground ? 0.193 : 0.394) : 0;
+      control.angle = !f || dt === 0 ? wanted : approach(control.angle, wanted, 2.93, dt);
+      control.flap.quaternion.setFromAxisAngle(control.axis, control.angle);
+    }
+    const t = f?.clock || 0;
+    if (jetGlow) jetGlow(t, preview ? 0.42 : engine);
+    const pulse = cfg.motion && f ? Math.max(0, Math.cos(t * 4.7)) ** 12 : 0.33;
+    const strobe = cfg.motion && f ? Math.max(0, Math.cos(t * 4.7 + 2.14)) ** 32 : 0;
+    for (let i = 0; i < lights.length; i++) {
+      const x = Math.abs(lights[i][0]);
+      const power = x < 0.18 ? 0.18 + 3.5 * pulse : x > 4 ? 1.37 : 0.15 + 0.94 * gear;
+      const w = x > 4 ? 2.42 * strobe : 0;
+      bulbs.setXYZ(
+        i,
+        tint[3 * i] * power + w,
+        tint[3 * i + 1] * power + w,
+        tint[3 * i + 2] * power + w
+      );
+    }
+    bulbs.needsUpdate = true;
     for (let m of props)
       m.rotation.z = (m.rotation.z - dt * (id ? 32 + engine * 235 : 53 + engine * 124)) % 6.283185;
     if (disk) {

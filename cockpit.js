@@ -10,6 +10,7 @@ function cockpit(id) {
     [ctx, tex] = canvasMap(1536, 512);
   tex.colorSpace = THREE.NoColorSpace;
   let fan = null;
+  const arms = [];
   const charcoal = colour('212932', 0.16),
     bezel = colour('111518', 0.15),
     rim = colour('4a5159', 0.44),
@@ -36,7 +37,7 @@ function cockpit(id) {
     circle(x - 1, y - 1, 5, '#7a8080');
     rect(x - 4, y - 2, 7, 2, 0, '#101921');
   }
-  function dial(x, y, r, c, angle) {
+  function dial(x, y, r) {
     circle(x, y + 4, r + 5, '#090c11');
     circle(x, y, r + 4, '#818789');
     circle(x, y, r, '#111a1e');
@@ -51,8 +52,6 @@ function cockpit(id) {
       rect(-a, -r * 0.8, 2 * a, a * r * 0.052, 0.8, '#c7d3c9');
       g.restore();
     }
-    g.rotate(angle);
-    rect(-3, -r * 0.78, 6, r * 0.935, 3, c);
     g.restore();
     circle(x, y, 7, '#a4a094');
   }
@@ -87,7 +86,7 @@ function cockpit(id) {
         rect(X - 16, y - 16, 32, 4, 1, '#616f76');
         rect(X - 8, y + 5, 16, 3, 1, n === (j ? 1 : 2) ? '#ed9d40' : '#ffffff60');
       }
-    dial(x, 232, 87, '#ff9259', j ? 1.4 : -1.06);
+    dial(x, 232, 87);
   }
   for (let i = 0; i < 13; i++) {
     let x = 288 + i * 80;
@@ -109,8 +108,7 @@ function cockpit(id) {
     }
     for (let x of [269, 1267]) for (let y of [24, 310]) screw(x, y);
   }
-  const xs = [442, 768, 1094],
-    titles = ['AIRSPEED', 'ALTITUDE', 'AIRBORNE'];
+  const xs = [442, 768, 1094];
   const glow = ['#ffdd91', '#a1f1fe', '#79ffd7'][id];
   for (let i = 0; i < 3; i++) {
     let x = xs[i];
@@ -120,14 +118,6 @@ function cockpit(id) {
       circle(x, 172, 156, '#0a0d10');
       circle(x, 172, 148, '#4e4e44');
       circle(x, 172, 145, '#191c1a');
-      g.save();
-      g.translate(x, 172);
-      for (let n = 0; n < 70; n++) {
-        g.rotate(Math.PI / 35);
-        rect(-1.2, -139, 2.4, n % 5 === 0 ? 14 : 6, 1, n > 50 ? '#bf7b4c' : '#e5ca88');
-      }
-      g.restore();
-      rect(x - 116, 121, 232, 106, 14, '#070e12');
     } else if (id === 2) {
       for (let sign of [-1, 1]) {
         rect(x + sign * 122, 124, 3, 91, 1, glow);
@@ -146,11 +136,6 @@ function cockpit(id) {
       }
       rect(x - 102, 109, 204, 2, 0, '#ffffff45');
     }
-    g.font = '700 22px Inter, sans-serif';
-    g.textAlign = 'center';
-    g.fillStyle = glow;
-    g.fillText(titles[i], x, 99);
-    g.fillText(['km/h', 'm', 'h   m   s'][i], x, 254);
   }
   for (let x of [19, 253, 1283, 1517]) for (let y of [18, 316, 481]) screw(x, y);
   // Textured shadow under the glare shield and a soft instrument-glass sheen.
@@ -270,7 +255,16 @@ function cockpit(id) {
       m.rod(rim, [s * 0.826, -0.25, -1.322], [s * 0.72, 0.64, -0.982], 0.018);
       m.rod(charcoal, [s * 0.74, 0.595, -0.984], [s * 1.67, 0.572, 0.23], 0.102);
       m.rod(charcoal, [s * 0.761, -0.199, -1.33], [s * 1.43, -0.168, 0.28], 0.079);
-      m.rod(bezel, [s * 0.672, -0.2, -1.384], [s * 0.164, -0.175, -1.441], 0.013);
+      // Pivot at the outside lower edge of each front pane.
+      const pivot = group(root, s * 0.687, -0.178, -1.285);
+      pivot.rotation.x = 0.338;
+      const arm = group(pivot);
+      new Builder()
+        .rod(bezel, [0, 0, 0], [-s * 0.405, 0.026, 0], 0.009, 0.006)
+        .rod(charcoal, [-s * 0.18, 0.009, 0], [-s * 0.585, 0.041, 0], 0.011, 0.009)
+        .rod(rim, [0, 0, 0], [0, 0, 0.038], 0.021, 0.016)
+        .mesh(arm, GFX.metal);
+      arms.push({ arm, s });
       m.rod(steel, [s * 0.706, 0.408, -1.032], [s * 0.688, 0.093, -1.166], 0.016);
       // Windshield seals, side handles and defroster ports.
       m.rod(bezel, [s * 0.772, -0.197, -1.27], [s * 0.668, 0.627, -0.942], 0.014, 0.018);
@@ -368,34 +362,264 @@ function cockpit(id) {
   }
   const yoke = pilot.mesh(root, GFX.metal, 0, id === 1 ? -0.537 : -0.451, id === 1 ? -0.615 : -0.485);
   m.mesh(root, GFX.metal);
-  let last = '';
-  function update(f) {
-    const values = [
-      Math.round(f.speed * 3.6).toLocaleString('en-US'),
-      Math.round(f.pos.y).toLocaleString('en-US'),
-      stamp(f.time),
-    ];
-    const name = values.join('|');
-    if (last === name) return;
-    last = name;
-    ctx.drawImage(art.image, 0, 0);
-    ctx.save();
-    ctx.fillStyle = glow;
-    ctx.shadowColor = glow;
-    ctx.shadowBlur = 6;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let i = 0; i < 3; i++) {
-      ctx.font = '650 ' + (i === 2 ? 45 : 67) + 'px Inter, sans-serif';
-      ctx.fillText(values[i], xs[i], 175, 222);
+  // Independent flight instruments. Cache the static panel and upload changes at
+  // avionics refresh rates instead of rebuilding a large texture on every frame.
+  let last = '',
+    sampleTime = -1;
+  const c = ctx,
+    green = '#79ffc2',
+    cyan = '#82e6ff',
+    cream = '#ffe6a7',
+    amber = '#ffb34c';
+  function textAt(str, x, y, size, ink = '#f5fbff', width = 260, weight = 640) {
+    c.fillStyle = ink;
+    c.font = weight + ' ' + size + 'px Inter, sans-serif';
+    c.fillText(str, x, y, width);
+  }
+  function block(x, y, w, h, ink) {
+    c.fillStyle = ink;
+    c.fillRect(x, y, w, h);
+  }
+  function line(x, y, u, v, ink, width = 2) {
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(u, v);
+    c.lineWidth = width;
+    c.strokeStyle = ink;
+    c.stroke();
+  }
+  function face(x, y, r) {
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+  }
+  function boxed(txt, x, y, w, h, col, bright) {
+    block(x - w / 2, y - h / 2, w, h, '#020b12');
+    c.lineWidth = 2;
+    c.strokeStyle = col;
+    c.strokeRect(x - w / 2, y - h / 2, w, h);
+    textAt(txt, x, y + 1, h * 0.68, bright, w - 7);
+  }
+  function horizon(f, hdg) {
+    c.save();
+    c.translate(768, 172);
+    if (id === 0) face(0, 0, 142);
+    else {
+      c.beginPath();
+      c.roundRect(-132, -124, 264, 248, 7);
     }
-    ctx.restore();
+    c.clip();
+    c.save();
+    c.rotate(-f.bank);
+    c.translate(0, clamp(f.pitch / rad, -72, 72) * 4.9);
+    const sky = c.createLinearGradient(0, -173, 0, 0);
+    sky.addColorStop(0, id === 2 ? '#0b383f' : '#0b528c');
+    sky.addColorStop(1, id === 2 ? '#206c73' : '#49a6da');
+    block(-360, -708, 720, 708, sky);
+    block(-360, 0, 720, 708, id === 2 ? '#17352c' : '#784623');
+    line(-214, 0, 214, 0, '#edfafa', 3);
+    for (let j = -16; j <= 16; j++) {
+      if (!j) continue;
+      const y = -j * 24.5,
+        w = j % 2 ? 17 : 35;
+      line(-w, y, w, y, '#fff', j % 2 ? 1.7 : 2.2);
+      if (!(j % 2)) for (const s of [-1, 1]) textAt(Math.abs(j) * 5, 52 * s, y, 15, '#fff', 30);
+    }
+    c.restore();
+    // Bank scale and fixed aircraft reference. Pitch marks move with the horizon.
+    for (let a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+      c.save();
+      c.rotate(a * rad);
+      block(-1.7, -103, 3.4, a % 30 === 0 ? 14 : 7, '#fff');
+      c.restore();
+    }
+    c.save();
+    c.rotate(-f.bank);
+    c.fillStyle = '#ffcf49';
+    c.beginPath();
+    c.moveTo(0, -92);
+    c.lineTo(-8, -76);
+    c.lineTo(8, -76);
+    c.fill();
+    c.restore();
+    for (const s of [-1, 1]) {
+      line(s * 91, 0, s * 39, 0, '#201a09', 11);
+      line(s * 39, -4, s * 39, 12, '#201a09', 10);
+      line(s * 90, 0, s * 39, 0, '#ffce4a', 6);
+      line(s * 39, -3, s * 39, 10, '#ffce4a', 5);
+    }
+    block(-6, -6, 12, 12, '#311910');
+    block(-4, -4, 8, 8, '#ffe140');
+    boxed(hdg + '°', 0, -100, 94, 33, cyan, '#ffffff');
+    block(-134, 77, 268, 70, '#040e18ed');
+    textAt(stamp(f.time), 0, 101, 34, id ? cyan : cream, 194);
+    if (f.stall && !f.waterTime && f.clearance > 9 && !f.assisting)
+      boxed('STALL', 0, 47, 121, 37, '#ff7061', '#ff7563');
+    else if (f.assisting || f.skimming)
+      boxed(f.skimming ? 'SKIM' : 'LAND', 0, 52, 93, 32, green, green);
+    c.restore();
+  }
+  function instrument(x, speed, f) {
+    const value = speed ? f.speed * 3.6 : f.pos.y;
+    const accent = id === 1 ? cyan : id === 2 ? green : cream;
+    c.save();
+    c.translate(x, 172);
+    if (!id) {
+      face(0, 0, 141);
+      c.clip();
+      block(-143, -143, 286, 286, '#141a1b');
+      const stop = speed ? 320 : 1000;
+      for (let j = 0; j < 60; j++) {
+        c.save();
+        c.rotate(speed ? (j / 60 - 0.5) * 5.25 : (j / 60) * 2 * Math.PI);
+        block(-1.4, -135, 2.8, j % 5 ? 7 : 16, cream);
+        c.restore();
+      }
+      const angle = speed ? (clamp(value / stop) - 0.5) * 5.25 : (value / 1000) * Math.PI * 2;
+      c.save();
+      c.rotate(angle);
+      line(0, -87, 0, -132, amber, 6);
+      c.restore();
+      textAt(speed ? 'AIRSPEED' : 'ALTITUDE', 0, -66, 22, cream);
+      boxed(Math.round(value).toLocaleString('en-US'), 0, 2, 213, 73, '#81643d', cream);
+      textAt(speed ? 'km/h' : 'metres', 0, 70, 24, cream);
+    } else {
+      c.beginPath();
+      c.roundRect(-131, -124, 262, 248, 6);
+      c.clip();
+      block(-131, -124, 262, 248, id === 1 ? '#071720' : '#021918');
+      const s = speed ? -1 : 1;
+      const pitch = speed ? 10 : 20;
+      const x = 104 * s;
+      block(x - 26, -124, 52, 248, '#243845');
+      for (let i = -6; i <= 6; i++) {
+        const n = Math.floor(value / pitch) + i,
+          y = (value / pitch - n) * 30;
+        if (speed && n < 0) continue;
+        block(x - s * 20, y, (n % 2 ? 8 : 13) * s, 2, '#cdd8db');
+        if (n % 2 === 0) textAt(n * pitch, x + 6 * s, y, 15, '#e9f0ef', 34, 530);
+      }
+      const a = -24 * s;
+      textAt(speed ? 'AIRSPEED' : 'ALTITUDE', a, -89, 21, accent, 170);
+      line(a - 73, -66, a + 73, -66, '#314c60');
+      c.fillStyle = accent;
+      c.beginPath();
+      c.moveTo(104 * s, -3);
+      c.lineTo(77 * s, -16);
+      c.lineTo(77 * s, 10);
+      c.fill();
+      boxed(Math.round(value).toLocaleString('en-US'), a, -15, 200, 83, accent, '#f6fbff');
+      textAt(speed ? 'km/h' : 'm   MSL', a, 49, 22, accent);
+      const sub = speed
+        ? 'GS   ' + Math.round(f.groundSpeed * 3.6)
+        : 'AGL   ' + Math.max(0, Math.round(f.clearance));
+      textAt(sub, a, 92, 24, speed ? green : amber, 170);
+    }
+    c.restore();
+  }
+  function aux(f, heading) {
+    c.save();
+    c.translate(126, 232);
+    face(0, 0, 81);
+    c.fillStyle = '#0b1015';
+    c.fill();
+    for (let j = 0; j <= 20; j++) {
+      c.save();
+      c.rotate(-2.27 + (4.54 * j) / 20);
+      block(-1.7, -74, 3.4, j % 4 ? 7 : 13, j >= 19 ? amber : '#c3d0d5');
+      c.restore();
+    }
+    textAt(id ? 'N1' : 'RPM', 0, -30, 18, cream);
+    const ratio = 0.16 + 0.84 * f.engine;
+    c.save();
+    c.rotate(-2.27 + 4.54 * ratio);
+    line(0, 9, 0, -62, amber, 5);
+    c.restore();
+    face(0, 0, 7);
+    c.fillStyle = '#cbcac7';
+    c.fill();
+    textAt(id ? Math.round(ratio * 100) + '%' : Math.round(ratio * 2450), 0, 43, 22, green);
+    c.restore();
+    c.save();
+    c.translate(1410, 232);
+    face(0, 0, 82);
+    c.fillStyle = '#07151b';
+    c.fill();
+    for (let i = 0; i < 36; i++) {
+      c.save();
+      c.rotate((i * Math.PI) / 18 - heading);
+      block(-1.5, -76, 3, 8, '#b3d0d6');
+      if (i % 9 === 0) textAt('NESW'[i / 9], 0, -53, 23, cream);
+      c.restore();
+    }
+    if (f.route) {
+      const a = f.route.to;
+      const bearing = Math.atan2(a.x - f.pos.x, f.pos.z - a.z) - heading;
+      c.save();
+      c.rotate(bearing);
+      line(0, 57, 0, -60, '#ff77da', 4);
+      line(-9, -42, 0, -63, '#ff77da', 5);
+      line(9, -42, 0, -63, '#ff77da', 5);
+      c.restore();
+    }
+    line(0, -22, 0, 20, '#fff', 5);
+    line(-18, -2, 18, -2, '#fff', 4);
+    line(-7, 17, 7, 17, '#fff', 3);
+    block(-3, -80, 6, 13, amber);
+    c.restore();
+  }
+  function update(f) {
+    const heading = Math.atan2(f.forward.x, -f.forward.z);
+    const hdg = String(Math.round(heading / rad + 360) % 360 || 360).padStart(3, '0');
+    const name = [
+      Math.round(f.speed * 3.6),
+      Math.round(f.groundSpeed * 3.6),
+      Math.round(f.pos.y),
+      Math.floor(f.time),
+      hdg,
+      Math.round(f.bank * 185),
+      Math.round(f.pitch * 230),
+      Math.round(f.engine * 100),
+      Math.round(f.clearance),
+      f.assisting,
+      f.stall,
+      f.skimming,
+      Math.round(f.vertical * 5),
+    ].join('/');
+    if (
+      last === name ||
+      (f.clock > sampleTime && f.clock - sampleTime < (quality === 0 ? 0.068 : 0.041))
+    )
+      return;
+    last = name;
+    sampleTime = f.clock;
+    c.drawImage(art.image, 0, 0);
+    c.save();
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    instrument(xs[0], true, f);
+    instrument(xs[2], false, f);
+    horizon(f, hdg);
+    aux(f, heading);
+    if (id === 1) {
+      // A vertical trend indicator beside the altitude tape.
+      const vs = clamp(f.vertical / 24, -1, 1);
+      block(1088, 300, 124, 15, '#111e23');
+      block(1150, 300, vs * 61, 15, vs < -0.41 ? amber : green);
+      block(1149, 300, 2, 15, 'white');
+    }
+    c.restore();
     tex.needsUpdate = true;
   }
   function animate(dt, f) {
     yoke.rotation.z = -f.input.z * (id === 1 ? 0.38 : 0.47);
     yoke.rotation.x = f.input.x * 0.32;
-    const dim = 0.83 + 0.17 * U.daylight;
+    const strength =
+      cfg.weather === 4
+        ? 0
+        : earth.smooth(0.05, 0.48, clamp((wet - 0.41) * 2.3) * (1 - earth.smooth(2200, 3180, f.pos.y)));
+    for (const { arm, s } of arms)
+      arm.rotation.z = -s * (1 - Math.cos(environmentT * 4.4)) * 0.666 * strength;
+    const dim = 0.86 + 0.14 * U.daylight;
     board.material.color.setRGB(dim, dim, dim);
     if (fan) {
       fan.rotation.z -= dt * (21 + f.engine * 43);
