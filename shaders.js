@@ -139,6 +139,51 @@ void main(){
  c+=vec3(.56,.34,.18)*glow*pow(max(0.,mu),35.)*.37;
  gl_FragColor=vec4(c,1.-trans);
 }`;
+// Surface-space stamps are evaluated in the material. They follow the actual
+// triangles at every terrain resolution without floating planes or z fighting.
+// Each 16 m cell contains a short list, independent of the length of a flight.
+const impactLayer = `
+uniform sampler2D scarMap;
+uniform float scarCount,scarTime;
+vec3 stamped(vec3 color,vec3 pt,bool water,bool ground){
+ if(scarCount<.5||distance(pt,cameraPosition)>5200.) return color;
+ ivec2 cell=ivec2(floor(pt.xz/16.));
+ int slot=((cell.x*173)^(cell.y*937))&4095;
+ ivec2 base=ivec2((slot&63)*4,slot>>6);
+ float charred=0.,debris=0.,foam=0.;
+ for(int j=0;j<4;j++){
+   vec4 m=texelFetch(scarMap,base+ivec2(j,0),0);
+   if(m.w==0.)break;
+   if(water!=(m.w<0.))continue;
+   vec2 delta=(pt.xz-m.xz)/abs(m.w);
+   float r=length(delta);
+   if(r>1.)continue;
+   if(water){
+     float t=scarTime-m.y;
+     float wave=r+.065*(noise2(delta*11.+t*.4)-.5);
+     float ring=1.-smoothstep(.012,.078,abs(wave-(.11+.86*(1.-exp(-t*.45)))));
+     float boil=(1.-smoothstep(.03,.52,wave))*noise2(delta*21.-t*.67);
+     foam=max(foam,(ring+boil)*1.6*(1.-smoothstep(.3,9.,t)));
+   }else{
+     float dy=(pt.y-m.y)/m.w;
+     if(!ground)r=length(vec3(delta,dy*.62));
+     if(r>1.)continue;
+     float grain=fbm(delta*8.2+vec2(2.,-4.)*dy);
+     float grit=noise2(delta*45.);
+     vec2 axis=delta/max(.001,r);
+     float spokes=pow(noise2(axis*19.6),3.);
+     float edge=r+(grain-.5)*.36+(grit-.5)*.135-spokes*.25;
+     float ash=1.-smoothstep(.19,.83,edge);
+     charred=max(charred,ash*(.92+.08*grit));
+     float rim=(1.-smoothstep(.02,.12,abs(edge-.45)))*smoothstep(.35,.86,grit);
+     float chips=smoothstep(.73,.97,grit)*smoothstep(.32,.6,r)*(1.-smoothstep(.6,.96,r));
+     debris=max(debris,max(chips,rim));
+   }
+ }
+ vec3 c=mix(color,vec3(.048,.041,.037)*(.45+.77*daylight)+color*.055,charred);
+ c+=debris*vec3(.225,.175,.129)*(.28+.72*daylight);
+ return mix(c,(ambient+.6*lightTint)*vec3(.88,.98,1.),sat(foam));
+}`;
 const groundVert = `
 attribute vec4 biome;
 varying vec3 point,norm;
@@ -150,6 +195,7 @@ void main(){
 }`;
 const groundFrag =
   common +
+  impactLayer +
   `
 varying vec3 point,norm;
 varying vec4 info;
@@ -165,6 +211,11 @@ vec3 sea(vec2 p,vec3 d,float depth,float dist){
  float h2=noise2(w*vec2(.28,1.91)-speed*.36)-.5;
  float fine=detail>.25?noise2(w*vec2(.81,5.4)+speed)-.5:0.;
  vec3 n=normalize(vec3(.051*(h+h2)*(.61+.56*small),1.,.11*(h+h2*.64+fine*.4)*(.68+.72*small)));
+ if(dist<280.){
+   vec2 chop=m2(p)*vec2(.92,1.87);
+   vec2 ripple=vec2(noise2(chop+speed*.39),noise2(m2(chop)*1.48-speed*.6))-.5;
+   n.xz+=ripple*(.037+.03*rain)*(1.-smoothstep(38.,280.,dist));
+ }
  float wake=0.;
  if(foaming>.5&&dist<350.){
     for(int i=0;i<8;i++){
@@ -264,7 +315,7 @@ void main(){
   color+=hamlet*(1.-daylight)*vec3(.94,.63,.27)*smoothstep(.5,.73,noise2(p/31.))*.31;
   color+=vec3(1.,.58,.21)*roadmask*zone*(1.-daylight)*.75;
  }
- color+=fireLight(point);
+ color=stamped(color,point,info.x<0.,true)+fireLight(point);
  gl_FragColor=vec4(fogged(color,path)+(rand(gl_FragCoord.xy)-.5)*.008,1.);
 }`;
 const urbanVert = `
@@ -278,6 +329,7 @@ void main(){
 }`;
 const urbanFrag =
   common +
+  impactLayer +
   `
 varying vec3 point,N,local;
 varying vec4 tint;
@@ -292,6 +344,9 @@ void main(){
    if(tint.a>1.5)windowpane*=step(.55,a.y);
    base=mix(base,mix(vec3(.077,.144,.21),haze,.32),windowpane*.8);
    lamp=windowpane*step(.72,rand(floor(u)))*(1.-daylight);
+ }else if(tint.a< -2.5){
+   vec2 chips=local.xz+vec2(.73,.45)*local.y;
+   base*=.55+.54*noise2(chips*4.2)+.23*noise2(chips*29.);
  }else if(tint.a<-.5){
    vec2 p=local.xz;
    base*=.8+.3*noise2(p*.085)+.12*(noise2(p*6.)-.5);
@@ -300,7 +355,8 @@ void main(){
  float diffuse=max(0.,dot(N,lightDir));
  vec3 color=base*((ambient+lightTint*diffuse*terrainShade(point))*shadow(point)+landingLight(point));
  color+=vec3(1.,.71,.35)*lamp+fireLight(point);
- if(tint.a< -1.5)color+=base*(1.-daylight)*.34;
+ if(tint.a< -1.5 && tint.a> -2.5)color+=base*(1.-daylight)*.34;
+ color=stamped(color,point,false,false);
  gl_FragColor=vec4(fogged(color,v),1.);
 }`;
 const treeVert = `
@@ -337,6 +393,7 @@ void main(){
 }`;
 const treeFrag =
   common +
+  impactLayer +
   `
 varying vec2 coord;
 varying vec3 point;
@@ -366,6 +423,7 @@ void main(){
  vec3 normalTree=normalize(vec3(x*1.8,y-.24,.63));
  float diffuse=.43+.57*sat(dot(normalTree,lightDir));
  tint*=ambient+lightTint*terrainShade(point)*diffuse+fireLight(point);
+ tint=stamped(tint,point,false,false);
  gl_FragColor=vec4(fogged(tint,point-cameraPosition),1.);
 }`;
 const metalVert = `

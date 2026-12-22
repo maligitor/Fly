@@ -14,13 +14,18 @@ void main(){
    vec2 axis=length(line)>.0001?normalize(line):vec2(0.,1.);
    q.xyz-=dir*(1.-v.y)*5.;
    q.xy+=(vec2(axis.y,-axis.x)*v.x+axis*v.y)*center.w;
- }else if(traits.x==1.){
+ }else if(traits.x==11.){
+   // A strip spans the distance travelled between consecutive contacts.
+   vec2 dir=vec2(cos(traits.z),sin(traits.z));
+   vec2 delta=vec2(dir.y,-dir.x)*v.x*center.w+dir*v.y*traits.w;
+   q=viewMatrix*vec4(center.xyz+vec3(delta.x,0.,delta.y),1.);
+ }else if(traits.x==1.||traits.x==8.){
    vec2 a=vec2(cos(traits.z),sin(traits.z));
-   vec2 delta=(v.x*vec2(a.y,-a.x)+v.y*a*1.68)*center.w;
+   vec2 delta=(v.x*vec2(a.y,-a.x)+v.y*a*(traits.x==8.?1.:1.68))*center.w;
    q=viewMatrix*vec4(center.xyz+vec3(delta.x,0.,delta.y),1.);
  }else{
    float a=traits.z+traits.y*.48;
-   vec2 delta=mat2(cos(a),sin(a),-sin(a),cos(a))*(v*center.w*vec2(1.,traits.x==5.?4.8:1.));
+   vec2 delta=mat2(cos(a),sin(a),-sin(a),cos(a))*(v*center.w*vec2(1.,traits.x==5.?4.8:(traits.x==9.?3.:1.)));
    q.xy+=delta;
  }
  altitude=(vec4(q.xyz,0.)*viewMatrix).y+cameraPosition.y;
@@ -35,6 +40,16 @@ varying vec4 shape;varying float altitude;
 void main(){
  float kind=floor(shape.x+.5),t=shape.y;
  float radius=length(v);
+ if(kind==11.){
+   float n=fbm(v*vec2(6.,9.)+shape.z*23.+t*1.4);
+   float edge=abs(v.x)+(n-.5)*.44;
+   float density=(1.-smoothstep(.1,.89,edge))*(.27+n*.43)
+     +(1.-smoothstep(.02,.29,abs(edge-.64)))*.83;
+   float fade=(1.-smoothstep(.28,1.,abs(v.y)))*(1.-t*t);
+   vec3 c=mix(vec3(.32,.71,.79),vec3(.98,1.,1.06),smoothstep(.14,.66,n));
+   gl_FragColor=vec4(c*(ambient+lightTint*.51),sat(density*fade*(.32+.85*n)));
+   return;
+ }
  if(radius>1.)discard;
  if(kind==7.){
    float glow=1.-smoothstep(.12,.97,radius);
@@ -51,6 +66,22 @@ void main(){
    float l=abs(radius-.71+.29*(n-.5));
    a=((1.-smoothstep(.02,.17,l))*.46+(1.-radius)*n*.98)*(1.-t)*(.43+.72*n);
    c=lit*vec3(.76,.92,.99);
+ }
+ if(kind==8.){
+   float chop=noise2(v*32.+shape.z+t*1.2);
+   float edge=radius-.75+(n-.5)*.21+(chop-.5)*.064;
+   float crest=1.-smoothstep(.008,.071,abs(edge));
+   float inner=1.-smoothstep(.02,.17,abs(edge+.18));
+   a=(crest*(.32+chop)+inner*chop*.71)*(.46+n)*(1.-t*t);
+   c=lit*vec3(.76,.93,1.04);
+ }
+ if(kind==9.||kind==10.){
+   float sunlit=smoothstep(.17,.81,n+.08*v.y);
+   c=(ambient+lightTint*.46)*mix(vec3(.47,.68,.79),vec3(1.12,1.15,1.16),sunlit);
+   if(kind==9.)c*=1.21;
+   else c*=.79+.21*smoothstep(.1,5.,altitude);
+   a*=kind==9.?1.35:smoothstep(.13,.69,n)*1.24;
+   a*=smoothstep(-.27,.22,altitude);
  }
  if(kind==2.){c=lit*vec3(.79,.646,.439);a*=.48;}
  if(kind==6.){c=lit*vec3(.39,.46,.166);a*=.83;}
@@ -73,7 +104,8 @@ void main(){
 class Effects {
   constructor() {
     this.scene = new THREE.Scene();
-    this.pool = Array.from({ length: 640 }, () => ({ p: vec(), v: vec(), life: 0 }));
+    // Reserve 192 slots for long foam trails so short-lived spray cannot erase them.
+    this.pool = Array.from({ length: 640 + 192 }, () => ({ p: vec(), v: vec(), life: 0 }));
     this.live = [];
     this.debris = [];
     this.cursor = 0;
@@ -101,24 +133,68 @@ class Effects {
       })
     );
     this.sheet.frustumCulled = false;
-    this.scene.add(this.sheet);
+    // One instanced batch of tumbling slabs, shared by all active collapses.
+    this.chunks = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      shader(
+        `
+      varying vec3 face, point;
+      varying float tone;
+      void main(){
+        point=(instanceMatrix*vec4(position,1.)).xyz;
+        face=normalize(mat3(instanceMatrix)*normal);
+        tone=.18+.37*fract(float(gl_InstanceID)*.618);
+        gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+      }`,
+        common +
+          `
+      varying vec3 face, point;
+      varying float tone;
+      void main(){
+        vec3 c=vec3(1.,.91,.79)*tone*(ambient+lightTint*max(0.,dot(face,lightDir))+fireLight(point));
+        gl_FragColor=vec4(fogged(c,point-cameraPosition),1.);
+      }`
+      ),
+      104
+    );
+    this.chunks.frustumCulled = false;
+    this.chunks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.fragments = Array.from({ length: 104 }, () => ({
+      p: vec(),
+      v: vec(),
+      size: vec(),
+      spin: vec(),
+      life: 0,
+    }));
+    this.chunkPose = new THREE.Object3D();
+    this.fires = [];
+    this.scene.add(this.chunks, this.sheet);
     this.clear();
   }
   clear() {
     for (const o of this.debris) freeTree(o.mesh);
     this.debris.length = this.live.length = 0;
+    this.chunks.count = this.chunkCursor = this.fires.length = 0;
+    this.revision = -1;
+    this.nextExpiry = Infinity;
+    U.scarCount = 0;
+    for (const b of this.fragments) b.life = 0;
     this.geo.instanceCount = 0;
     this.sheet.visible = false;
     this.blast = this.lastHit = null;
     U.impactY = -1000;
-    this.time = this.cursor = this.wake = 0;
+    this.time = this.cursor = this.foamCursor = this.wake = 0;
     for (const b of this.pool) b.life = 0;
     for (const v of U.waves) v.set(0, 0, 10, 0);
     U.flash.w = 0;
     U.foaming = 0;
   }
   spawn(kind, x, y, z, vx, vy, vz, radius, ttl, alpha = 1, angle = Math.random() * 6.283, age = 0) {
-    const item = this.pool[this.cursor++ % [248, 370, 510, 640][quality]];
+    const slot =
+      kind === 11
+        ? 640 + (this.foamCursor++ % 192)
+        : this.cursor++ % (this.blast?.water ? 640 : [320, 400, 510, 640][quality]);
+    const item = this.pool[slot];
     item.p.set(x, y, z);
     item.v.set(vx, vy, vz);
     item.kind = kind;
@@ -128,27 +204,282 @@ class Effects {
     item.angle = angle;
     if (age > 0) this.move(item, age);
   }
+  // Store only the nearby surface stamps relevant to a fragment, and refresh
+  // the lookup on impact or origin shifts rather than uploading it every frame.
+  updateScars(f) {
+    U.scarTime = f.clock + (this.blast ? this.time : 0);
+    if (!f.markRevision) {
+      U.scarCount = 0;
+      return;
+    }
+    if (
+      this.revision === f.markRevision &&
+      this.scarX === origin.x &&
+      this.scarZ === origin.z &&
+      U.scarTime < this.nextExpiry
+    )
+      return;
+    this.nextExpiry = Infinity;
+    this.revision = f.markRevision;
+    this.scarX = origin.x;
+    this.scarZ = origin.z;
+    const data = U.scarMap.image.data;
+    data.fill(0);
+    let count = 0;
+    for (let n = f.marks.length - 1; n >= 0; n--) {
+      const { at, size, clock } = f.marks[n];
+      const x = at.x - origin.x,
+        z = at.z - origin.z,
+        r = Math.abs(size);
+      if (Math.abs(x) > 8600 || Math.abs(z) > 8600 || (size < 0 && U.scarTime - clock >= 9)) continue;
+      if (size < 0) this.nextExpiry = Math.min(this.nextExpiry, clock + 9);
+      count++;
+      for (let u = Math.floor((x - r) / 16); u <= Math.floor((x + r) / 16); u++)
+        for (let v = Math.floor((z - r) / 16); v <= Math.floor((z + r) / 16); v++) {
+          const row = (((u * 173) ^ (v * 937)) & 4095) * 16;
+          for (let j = row; j < row + 16; j += 4) {
+            if (data[j + 3] === 0) {
+              data[j] = x;
+              data[j + 1] = size < 0 ? clock : at.y;
+              data[j + 2] = z;
+              data[j + 3] = size;
+              break;
+            }
+            if (data[j + 3] === size && Math.abs(data[j] - x) < 0.8 && Math.abs(data[j + 2] - z) < 0.8)
+              break;
+          }
+        }
+    }
+    U.scarCount = count;
+    U.scarMap.needsUpdate = true;
+  }
+  // A foam collar spreads along the surface while radial fans of spray and
+  // individual droplets follow ballistic paths back into the water.
+  plume(at, R, large = false) {
+    const { x, z } = at;
+    const jets = large ? 27 + quality * 4 : 8 + quality;
+    this.spawn(8, x, 0.095, z, 0, 0, 0, R * 2.1, large ? 3.65 : 1.7, 1);
+    this.spawn(1, x, 0.077, z, 0, 0, 0, R * 0.86, large ? 3.1 : 1.65, 1);
+    U.waves[this.wake++ % U.waves.length].set(x, z, 0, 3.5);
+    const scale = Math.sqrt(R * 9.81);
+    for (let i = 0; i < jets; i++) {
+      const a = ((i + Math.random() * 0.7) * 6.283) / jets;
+      const c = Math.cos(a),
+        s = Math.sin(a);
+      const fan = 0.21 + Math.random() * 0.89;
+      const rise = (1.88 - fan * 0.64) * (0.58 + Math.random() * 0.79);
+      for (let j = 0; j < (large ? 6 : 3); j++) {
+        const d = 0.24 + j * (large ? 0.15 : 0.34),
+          speed = d * scale;
+        this.spawn(
+          10,
+          x + c * R * 0.08,
+          0.3 + R * 0.08 * d,
+          z + s * R * 0.08,
+          c * speed * fan,
+          speed * rise,
+          s * speed * fan,
+          R * (0.15 + 0.092 * Math.random()) * (1.46 - d * 0.83),
+          (large ? 1.74 : 0.82) + 0.95 * Math.random(),
+          0.88
+        );
+      }
+      for (let j = 0; j < (large ? 5 : 2); j++) {
+        const speed = scale * (0.68 + Math.random() * 0.65);
+        this.spawn(
+          9,
+          x + c * R * 0.085,
+          0.19,
+          z + s * R * 0.085,
+          c * speed * fan,
+          speed * rise,
+          s * speed * fan,
+          R * (0.005 + Math.random() * 0.019),
+          large ? 3.4 : 1.85,
+          0.97
+        );
+      }
+      if (large)
+        this.spawn(
+          0,
+          x + c * R * 0.5,
+          0.36,
+          z + s * R * 0.5,
+          c * scale,
+          scale * 0.75,
+          s * scale,
+          R * 0.36,
+          1.85,
+          0.78
+        );
+    }
+  }
+  splashdown(f, aircraft) {
+    this.blast = f.impact;
+    this.time = 0;
+    this.lastHit = null;
+    U.flash.w = 0;
+    f.contacts.length = f.detonations.length = 0;
+    this.fires.length = 0;
+    // Suppress any last muzzle flashes when entering the water cinematic.
+    for (const b of this.pool) if (b.kind >= 2 && b.kind <= 6) b.life = 0;
+    aircraft.root.visible = false;
+    this.radius = 8 + 7 * f.impact.strength;
+    this.angle = Math.atan2(-f.forward.x, -f.forward.z) + 0.97;
+    this.plume(f.impact.at, this.radius, true);
+  }
+  waterView() {
+    const { at } = this.blast,
+      t = this.time,
+      R = this.radius;
+    const angle = this.angle + t * 0.145;
+    const range = R * (2.45 + 0.83 * (1 - Math.exp(-t * 1.36))) * Math.max(1, 0.9 / cam.aspect);
+    const focus = at.clone().sub(origin);
+    focus.y = R * (0.23 + 0.36 * Math.sin(clamp(t / 3) * Math.PI));
+    cam.position
+      .set(Math.sin(angle) * range, R * (0.86 + 0.27 * t), Math.cos(angle) * range)
+      .add(focus);
+    for (let i = 1; i <= 8; i++) {
+      const u = i / 8,
+        x = mix(at.x, cam.position.x + origin.x, u),
+        z = mix(at.z, cam.position.z + origin.z, u);
+      cam.position.y += Math.max(0, (earth.height(x, z) + 1.3 - mix(focus.y, cam.position.y, u)) / u);
+    }
+    cam.up.set(0, 1, 0);
+    cam.fov = 60;
+    cam.lookAt(focus);
+  }
+  collapse(lot, at) {
+    const R = clamp(Math.sqrt(lot.w * lot.d) * 0.48, 10, 34);
+    const velocity = vec(0, 0, 0);
+    for (let k = 0; k < 3; k++) {
+      const dx = (Math.random() - 0.5) * lot.w * 0.77,
+        dz = (Math.random() - 0.5) * lot.d * 0.77;
+      const spot = vec(lot.x + dx, lot.y + R * 0.12, lot.z + dz);
+      this.explosion(spot, velocity, R * (0.6 + Math.random() * 0.32), true);
+      this.fires.push({ spot, R: R * 0.48, life: 4 + Math.random() * 4, wait: 0 });
+    }
+    if (this.fires.length > 18) this.fires.splice(0, this.fires.length - 18);
+    for (let i = 0; i < 23 + quality * 6; i++) {
+      const angle = Math.random() * 6.283,
+        factor = (0.4 + Math.random()) * R;
+      const ax = Math.cos(angle),
+        az = Math.sin(angle);
+      const dx = ax * lot.w * 0.36,
+        dz = az * lot.d * 0.36;
+      this.spawn(
+        2,
+        lot.x + dx,
+        lot.y + 1.6,
+        lot.z + dz,
+        ax * factor,
+        3 + Math.random() * 5,
+        az * factor,
+        R * (0.31 + Math.random() * 0.45),
+        1.8 + Math.random() * 2,
+        0.83
+      );
+      const chunk = this.fragments[this.chunkCursor++ % this.fragments.length];
+      const v = 18 + Math.random() * 15;
+      chunk.p.set(
+        lot.x + dx,
+        mix(lot.y + 2, Math.max(at.y, lot.y + lot.h * 0.6), Math.random()),
+        lot.z + dz
+      );
+      chunk.v.set(ax * v, 5 + Math.random() * 17, az * v);
+      chunk.size.set(
+        0.66 + Math.random() * 2.8,
+        0.22 + Math.random() * 0.63,
+        0.51 + Math.random() * 1.7
+      );
+      chunk.spin.set(Math.random() * 6 - 3, Math.random() * 8 - 4, Math.random() * 9 - 4.5);
+      chunk.life = 3 + Math.random() * 2;
+      chunk.floor = lot.y;
+    }
+  }
+  wreckage(dt) {
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i],
+        { x, y, z } = f.spot;
+      f.life -= dt;
+      if (f.life <= 0) {
+        this.fires.splice(i, 1);
+        continue;
+      }
+      f.wait -= dt;
+      if (f.wait > 0) continue;
+      f.wait = 0.124 + Math.random() * 0.073;
+      const r = f.R * clamp(f.life * 0.67);
+      this.spawn(4, x, y + 1, z, 3, 4 + r * 0.43, 0.36, r * 1.27, 3.4, 0.91);
+      if (f.life > 2) this.spawn(3, x, y, z, 1, 3 + r * 0.3, 0, r * 0.73, 0.91);
+    }
+    let n = 0;
+    const matrix = this.chunkPose;
+    for (const b of this.fragments) {
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      b.v.y -= dt * 15;
+      b.p.addScaledVector(b.v, dt);
+      b.v.multiplyScalar(Math.exp(-dt * 0.5));
+      if (b.p.y < b.floor) {
+        b.p.y = b.floor;
+        b.v.y *= -0.25;
+        b.v.multiplyScalar(0.7);
+        b.life = Math.min(0.53, b.life);
+      }
+      matrix.position.copy(b.p).sub(origin);
+      matrix.rotation.set(b.spin.x * b.life, b.spin.y * b.life, b.spin.z * b.life);
+      matrix.scale.copy(b.size).multiplyScalar(clamp(3 * b.life));
+      matrix.updateMatrix();
+      this.chunks.setMatrixAt(n++, matrix.matrix);
+    }
+    this.chunks.count = n;
+    if (n) this.chunks.instanceMatrix.needsUpdate = true;
+  }
   contact(e, age) {
+    if (e.kind === 'plume') {
+      this.plume(e, e.intensity * 5.8);
+      return;
+    }
     const { x, y, z, vx, vz, intensity: k, kind } = e;
     const water = kind === 'water',
       grass = kind === 'grass';
     if (water) {
-      this.spawn(1, x, 0.047, z, 0, 0, 0, 0.62 + 1.16 * k, 1.82, 0.94, Math.atan2(vz, vx), age);
+      const speed = Math.hypot(vx, vz);
+      if (speed > 7) {
+        const span = Math.max(0.7, speed * 0.05);
+        this.spawn(
+          11,
+          x - vx * 0.02,
+          0.068,
+          z - vz * 0.02,
+          0,
+          0,
+          0,
+          0.36 + 0.53 * k,
+          1.8,
+          span,
+          Math.atan2(vz, vx),
+          age
+        );
+      } else this.spawn(1, x, 0.047, z, 0, 0, 0, 0.62 + 1.16 * k, 1.82, 0.94, Math.atan2(vz, vx), age);
       U.waves[this.wake++ % U.waves.length].set(x, z, age, k);
     }
-    const count = water ? 3 + Math.ceil((quality * 0.95 + 1.7) * k) : 1 + quality * 0.39;
+    const count = water ? 3 + Math.ceil((quality * 0.61 + 1.1) * k) : 1 + quality * 0.39;
     for (let i = 0; i < count; i++) {
-      const scale = (Math.random() - 0.5) * 0.11;
+      // Fan spray to both sides with an occasional bright, fast droplet.
+      const scale = (Math.random() - 0.5) * (water ? 0.21 : 0.11);
+      const bead = water && i === 1;
       const v = (water ? 0.065 : 0.04) * Math.random();
       this.spawn(
-        water ? 0 : grass && i === 0 ? 6 : 2,
+        water ? (bead ? 9 : 0) : grass && i === 0 ? 6 : 2,
         x,
         y + 0.069,
         z,
         vx * v + vz * scale,
-        (water ? 3.6 : 1.3) * (0.65 + Math.random() * 1.77) * k + 0.6,
+        (water ? (bead ? 7.2 : 4.4) : 1.3) * (0.65 + Math.random() * 1.77) * k + 0.6,
         vz * v - vx * scale,
-        (water ? 0.095 : 0.19) + k * (0.21 + Math.random() * 0.37),
+        bead ? 0.085 : (water ? 0.25 : 0.19) + k * (0.22 + Math.random() * 0.36),
         water ? 0.68 + Math.random() * 0.3 : 0.57 + Math.random() * 0.56,
         water ? 0.9 : k * 0.83,
         Math.random() * 6,
@@ -160,14 +491,20 @@ class Effects {
     b.life -= dt;
     if (b.life <= 0) return;
     const k = b.kind;
-    if (k === 1) return;
+    if (k === 1 || k === 8 || k === 11) return;
     b.p.addScaledVector(b.v, dt);
-    b.v.multiplyScalar(Math.exp(-dt * (k === 4 ? 0.37 : k === 3 ? 1.5 : 0.75)));
+    b.v.multiplyScalar(
+      Math.exp(-dt * (k === 4 ? 0.37 : k === 3 ? 1.5 : k === 9 || k === 10 ? 0.34 : 0.75))
+    );
     b.v.y += dt * (k === 4 ? 2.7 : k === 3 ? 4 : k === 2 ? 0.17 : -9.81);
-    if (k === 0 && b.p.y < 0) b.life = 0;
+    if ((k === 0 || k === 9 || k === 10) && b.p.y < 0) b.life = 0;
   }
   burst(f, aircraft) {
     if (this.blast) return;
+    if (f.impact.water) {
+      this.splashdown(f, aircraft);
+      return;
+    }
     this.blast = f.impact;
     U.impactY = f.impact.at.y;
     this.time = 0;
@@ -295,24 +632,49 @@ class Effects {
   }
   rounds(f) {
     if (f.fired) {
-      const muzzle = f.pos.clone().addScaledVector(f.forward, 8.15);
-      this.spawn(3, muzzle.x, muzzle.y, muzzle.z, f.vel.x, f.vel.y, f.vel.z, 0.37, 0.072);
+      for (const side of [-1, 1]) {
+        const muzzle = f.muzzle(side);
+        this.spawn(3, muzzle.x, muzzle.y, muzzle.z, f.vel.x, f.vel.y, f.vel.z, 0.57, 0.082);
+        muzzle.addScaledVector(f.forward, 0.56);
+        this.spawn(3, muzzle.x, muzzle.y, muzzle.z, f.vel.x, f.vel.y, f.vel.z, 0.32, 0.063);
+      }
       f.fired = false;
     }
     for (const hit of f.detonations) {
       const { at, velocity } = hit;
       // Keep the shared jet-sized blast legible at typical firing distances.
       const radius = clamp(8.8 + f.pos.distanceTo(at) * 0.008, 8.8, 17);
-      this.explosion(at, velocity.multiplyScalar(0.026), radius, true);
-      if (at.y === 0)
-        this.contact({ ...at, kind: 'water', intensity: 2, vx: velocity.x, vz: velocity.z }, 0);
-      this.lastHit = hit;
+      if (hit.surface === 'water') {
+        // A round detonates in a short flash under a column of spray.
+        this.spawn(3, at.x, 0.62, at.z, 0, 5, 0, 3.1, 0.23);
+        this.plume(at, 5.4);
+      } else {
+        this.explosion(
+          at,
+          velocity.clone().multiplyScalar(0.026),
+          hit.building ? radius * 1.8 : radius,
+          true
+        );
+        if (hit.building) this.collapse(hit.building, at);
+      }
+      if (
+        !this.lastHit ||
+        !this.lastHit.building ||
+        hit.building ||
+        this.lastHit.clock + 0.2 < hit.clock
+      )
+        this.lastHit = hit;
     }
     f.detonations.length = 0;
     if (this.lastHit) {
       const { at, clock } = this.lastHit,
         age = f.clock - clock;
-      U.flash.set(at.x - origin.x, at.y + 4.2, at.z - origin.z, 47 * Math.exp(-age * 5.4));
+      U.flash.set(
+        at.x - origin.x,
+        at.y + 4.2,
+        at.z - origin.z,
+        (this.lastHit.building ? 95 : this.lastHit.surface === 'water' ? 16 : 47) * Math.exp(-age * 5.4)
+      );
       if (age > 1.4) {
         this.lastHit = null;
         U.flash.w = 0;
@@ -410,6 +772,8 @@ class Effects {
   }
   update(f, dt) {
     this.time += dt;
+    this.updateScars(f);
+    if (this.chunks.count || this.fires.length) this.wreckage(dt);
     for (const b of this.pool) if (b.life > 0) this.move(b, dt);
     for (const wave of U.waves) wave.z += dt;
     if (!this.blast && f.id === 2) this.rounds(f);
@@ -417,7 +781,8 @@ class Effects {
     f.contacts.length = 0;
     U.foaming = U.waves.some((w) => w.z < 1.5) ? 1 : 0;
     U.waves.forEach((w, i) => U.waveView[i].set(w.x - origin.x, w.y - origin.z, w.z, w.w));
-    if (this.blast) this.burn(dt);
+    if (this.blast?.water) this.waterView();
+    else if (this.blast) this.burn(dt);
     const list = this.live;
     list.length = 0;
     const c = cam.position;
@@ -442,18 +807,24 @@ class Effects {
       }
       const t = 1 - b.life / b.ttl;
       const scale =
-        b.kind === 1
-          ? 0.24 + t * 1.37
-          : b.kind === 5
-            ? 1
-            : b.kind === 4
-              ? 0.27 + t * 1.66
-              : b.kind === 3
-                ? 0.68 + 0.64 * Math.sin(t * 2.93)
-                : 0.5 + t * 1.23;
+        b.kind === 11
+          ? 0.7 + 3.5 * Math.sqrt(t)
+          : b.kind === 8
+            ? 0.21 + 0.93 * Math.sqrt(t)
+            : b.kind === 10
+              ? 0.56 + 1.25 * t
+              : b.kind === 1
+                ? 0.24 + t * 1.37
+                : b.kind === 5
+                  ? 1
+                  : b.kind === 4
+                    ? 0.27 + t * 1.66
+                    : b.kind === 3
+                      ? 0.68 + 0.64 * Math.sin(t * 2.93)
+                      : 0.5 + t * 1.23;
       center.setXYZW(i, b.p.x - origin.x, b.p.y, b.p.z - origin.z, b.radius * scale);
       let angle = b.angle;
-      if (b.kind === 5) {
+      if (b.kind === 5 || b.kind === 9) {
         const m = cam.matrixWorldInverse.elements,
           v = b.v;
         angle =

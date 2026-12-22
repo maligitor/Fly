@@ -140,7 +140,9 @@ function geography() {
     const len = long ? 3600 : 1650;
     const a = { i, j, x, z, y, len, long, objects: [] };
     function add(x, z, w, d, h, kind) {
-      a.objects.push({ x: a.x + x, z: a.z + z, y, w, d, h, kind });
+      // A terminal and a tower can each consist of several overlapping boxes.
+      const key = k + '/' + (kind === 1 ? 'terminal' : kind === 4 ? 'hangar' + z : 'tower');
+      a.objects.push({ x: a.x + x, z: a.z + z, y, w, d, h, kind, key });
     }
     add(342, 0, 68, long ? 315 : 132, long ? 14 : 9, 1);
     add(347, 0, 41, long ? 132 : 65, long ? 24 : 14, 1);
@@ -329,6 +331,7 @@ function geography() {
             b = height(X - w * 0.5, Z - d * 0.5);
           if (h < 4 || Math.abs(a - h) + Math.abs(b - h) > 4.2) continue;
           lots.push({
+            key: 'lot' + X + ',' + Z,
             x: X,
             z: Z,
             w,
@@ -375,7 +378,16 @@ function geography() {
     a.lights = dots.sort((left, right) => left[2] - right[2]);
     return a.lights;
   }
-  function fixtureHit(x, z, y, pad) {
+  function lampIntact(a, lamp, ruins) {
+    if (!ruins?.size || lamp[1] < 10) return true;
+    return !a.objects.some(
+      (b) =>
+        ruins.has(b.key) &&
+        Math.abs(b.x - a.x - lamp[0]) <= b.w / 2 + 3 &&
+        Math.abs(b.z - a.z - lamp[2]) <= b.d / 2 + 3
+    );
+  }
+  function fixtureHit(x, z, y, pad, ruins) {
     const a = closest(x, z);
     x -= a.x;
     z -= a.z;
@@ -385,7 +397,8 @@ function geography() {
       Math.abs(x - 294) < 0.36 + pad &&
       Math.abs(z + a.len * 0.062) < 0.36 + pad &&
       y >= 51 &&
-      y <= 62
+      y <= 62 &&
+      !ruins?.has(a.objects[2].key)
     )
       return true;
     if (Math.abs(x - 232) < 0.5 + pad) {
@@ -409,18 +422,62 @@ function geography() {
       else hi = mid;
     }
     for (let j = lo; j < lights.length && lights[j][2] <= z + r; j++)
-      if (Math.abs(lights[j][0] - x) < r && Math.abs(lights[j][1] - y) < r) return true;
+      if (
+        Math.abs(lights[j][0] - x) < r &&
+        Math.abs(lights[j][1] - y) < r &&
+        lampIntact(a, lights[j], ruins)
+      )
+        return true;
     return false;
   }
-  function hit(x, z, y, pad) {
+  function footprint(box) {
+    const lot = { ...box };
+    if (box.kind) {
+      for (const b of closest(box.x, box.z).objects)
+        if (b.key === box.key) {
+          if (b.w * b.d > lot.w * lot.d) Object.assign(lot, { x: b.x, z: b.z, w: b.w, d: b.d });
+          lot.h = Math.max(lot.h, b.h);
+        }
+    }
+    lot.y = height(lot.x, lot.z);
+    lot.pile = Math.min(5.2, 1.15 + lot.h * 0.072);
+    return lot;
+  }
+  function buildingAt(x, z, y, pad, ruins) {
     const a = closest(x, z);
-    const inside = (b) =>
-      Math.abs(x - b.x) < b.w * 0.5 + pad &&
-      Math.abs(z - b.z) < b.d * 0.5 + pad &&
-      y < b.y + b.h &&
-      (b.kind !== 3 || y > b.y + 44);
-    if (apron(x, z, a) < 0) return a.objects.some(inside);
-    return block(Math.floor(x / 128), Math.floor(z / 128)).some(inside);
+    const lots = apron(x, z, a) < 0 ? a.objects : block(Math.floor(x / 128), Math.floor(z / 128));
+    for (const b of lots) {
+      const dx = Math.abs(x - b.x),
+        dz = Math.abs(z - b.z),
+        top = b.y + b.h;
+      const ruin = ruins?.get(b.key);
+      if (ruin) {
+        const u = ((Math.abs(x - ruin.x) - pad) * 2) / ruin.w;
+        const v = ((Math.abs(z - ruin.z) - pad) * 2) / ruin.d;
+        if (u < 1 && v < 1 && y < ruin.y + ruin.pile * (1 - 0.7 * Math.max(0, u, v))) return ruin;
+        continue;
+      }
+      if (b.kind === 3 && dx < 0.36 + pad && dz < 0.36 + pad && y >= top && y <= top + 11) return b;
+      if (
+        b.kind === 1 &&
+        Math.abs(x - (b.x - b.w * 0.51)) < 7.5 + pad &&
+        Math.abs(y - b.y - 5) < 2 + pad
+      ) {
+        const along = z - b.z + b.d / 2 - 12;
+        const row = Math.round(along / 30);
+        if (row >= 0 && row * 30 < b.d - 12 && Math.abs(along - row * 30) < 2 + pad) return b;
+      }
+      const extra = b.kind === 4 ? 1.5 : b.kind === 3 ? 1 : 0.27;
+      if (dx > b.w * 0.5 + pad + extra || dz > b.d * 0.5 + pad + extra) continue;
+      const roof = b.kind === 4 ? 2.5 + 0.092 * Math.abs(dz - b.d * 0.25) : 0.55;
+      if (y <= top + roof && (b.kind !== 3 || y > b.y + 44)) return b;
+      if (!b.kind && b.h > 22 && dx < b.w * 0.2 + pad && dz < b.d * 0.2 + pad && y < top + 2.1)
+        return b;
+    }
+    return null;
+  }
+  function hit(x, z, y, pad, ruins) {
+    return !!buildingAt(x, z, y, pad, ruins);
   }
   return {
     hash,
@@ -432,6 +489,9 @@ function geography() {
     grove,
     treeHit,
     fixtureHit,
+    buildingAt,
+    footprint,
+    lampIntact,
     airportLights,
     surface,
     urban,

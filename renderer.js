@@ -139,6 +139,15 @@ function initGL(canvas) {
     beam: vec(),
     beamPower: 0,
     impactY: 0,
+    scarMap: new THREE.DataTexture(
+      new Float32Array(256 * 64 * 4),
+      256,
+      64,
+      THREE.RGBAFormat,
+      THREE.FloatType
+    ),
+    scarCount: 0,
+    scarTime: 0,
     flash: new THREE.Vector4(0, 0, 0, 0),
     waves: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 10, 0)),
     waveView: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 10, 0)),
@@ -184,6 +193,7 @@ function initGL(canvas) {
     const entry = (uniforms[key] = { value: params[key] });
     Object.defineProperty(U, key, { get: () => entry.value, set: (v) => (entry.value = v) });
   }
+  U.scarMap.needsUpdate = true;
   GFX.ground = shader(groundVert, groundFrag);
   GFX.city = shader(urbanVert, urbanFrag, {
     side: THREE.DoubleSide,
@@ -401,14 +411,18 @@ function render(focus, size, inside, model, menu = false) {
   gpu.setRenderTarget(frameRT);
   gpu.clear();
   gpu.render(worldScene, cam);
-  if (!menu && effects && (effects.live.length || effects.debris.length))
+  // In a skim, share the sea depth buffer. Submerged wheels and wings must
+  // disappear behind the surface, with the spray able to pass in front.
+  const waterPass = !menu && !inside && flight?.overWater && flight.pos.y < 36;
+  if (waterPass) gpu.render(planeScene, cam);
+  if (!menu && effects && (effects.live.length || effects.debris.length || effects.chunks.count))
     gpu.render(effects.scene, cam);
   view.copy(cam);
   view.near = 0.028;
   view.far = 210;
   view.updateProjectionMatrix();
   gpu.clearDepth();
-  gpu.render(inside ? panelScene : planeScene, view);
+  if (!waterPass) gpu.render(inside ? panelScene : planeScene, view);
   gpu.setRenderTarget(null);
   gpu.clear();
   gpu.render(finishScene, screenCam);
@@ -418,9 +432,7 @@ function makeTile(spec, data) {
   let m;
   if (spec.type === 'town') {
     m = new THREE.Group();
-    const b = new Builder();
-    buildings(m, data.boxes, spec.x, 0, spec.z, b);
-    b.mesh(m, GFX.city);
+    buildingBatch(m, data.boxes, spec.x, 0, spec.z);
     if (data.trees.length) {
       const g = new THREE.InstancedBufferGeometry(),
         square = new THREE.PlaneGeometry(1, 1);
@@ -532,6 +544,8 @@ function stitchEdges(pool, desired) {
 }
 class Streamer {
   constructor() {
+    this.ruins = null;
+    this.ruinCount = 0;
     this.tiles = new Map();
     this.objs = new Map();
     this.strips = new Map();
@@ -612,6 +626,18 @@ class Streamer {
   }
   get missing() {
     return this.queue.length + this.pending.size + this.ready.length;
+  }
+  syncRuins(ruins) {
+    if (this.ruins === ruins && this.ruinCount === (ruins?.size || 0)) return;
+    const refresh = this.ruinCount || ruins?.size;
+    this.ruins = ruins;
+    this.ruinCount = ruins?.size || 0;
+    if (!refresh) return;
+    // New worker results pass through buildingBatch too, so a delayed or
+    // regenerated tile cannot bring a destroyed building back into the flight.
+    for (const pool of [this.strips, this.objs])
+      for (const root of pool.values()) rebuildLots(root, ruins);
+    frame = 0;
   }
   relocate(x, z) {
     const dx = Math.round(x / 4096) * 4096,

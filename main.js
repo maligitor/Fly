@@ -270,8 +270,8 @@ function page(which) {
       ['Bank or steer', 'A D ← →'],
       ['Throttle up / down', 'Shift Ctrl'],
       ['Landing gear', 'G'],
-      ['Landing assist / brake', 'B'],
-      ['Fire jet cannon', 'Space'],
+      ['Land / skim / brake', 'B'],
+      ['Fire wing guns', 'Space'],
       ['Cockpit / chase', '1 2'],
       ['Look around', 'Drag'],
       ['Pause', 'Esc'],
@@ -294,7 +294,7 @@ function page(which) {
             '</span></div>'
         )
         .join('') +
-      '</div><div class="guide"><b>Takeoff</b> &nbsp; Raise the throttle to 100%. Pull back gently near 80 km/h in the biplane, 250 in the passenger plane or 210 in the jet. Ease off as the nose rises.<br><br><b>Landing</b> &nbsp; Aim for open ground. Hold B or Brake below 300 m above land to slow down, level the wings and descend. Keep holding for three seconds after touchdown to stop. Gear extends automatically.<br><br><b>Jet</b> &nbsp; Aim with the small ring. Tap or hold Space, Fire or gamepad X to shoot explosive rounds.<br><br><b>Touch</b> &nbsp; Pull the left stick down to climb. Slide the orange lever for power. Drag the scenery to look around.<br><br><b>Gamepad</b> &nbsp; Steer with the left stick and look with the right. Use the triggers for power, A for brakes, B for gear, Y for camera and Start to pause.</div>';
+      '</div><div class="guide"><b>Takeoff</b> &nbsp; Raise the throttle to 100%. Pull back gently near 80 km/h in the biplane, 250 in the passenger plane or 210 in the jet. Ease off as the nose rises.<br><br><b>Landing</b> &nbsp; Aim for open ground. Hold B or Brake below 300 m above land to slow down, level the wings and descend. Keep holding for three seconds after touchdown to stop. Gear extends automatically.<br><br><b>Water</b> &nbsp; Fly low over open water with wings level. Hold Brake below 60 m for SKIM. Release it, add power and pull up to climb away. Full submersion ends your flight.<br><br><b>Jet</b> &nbsp; Aim with the ring. Tap or hold Space, Fire or gamepad X to fire both wing guns. Hits scorch surfaces and collapse buildings. Restart to restore the scenery.<br><br><b>Touch</b> &nbsp; Pull the left stick down to climb. Slide the orange lever for power. Drag the scenery to look around.<br><br><b>Gamepad</b> &nbsp; Steer with the left stick and look with the right. Use the triggers for power, A for brakes, B for gear, Y for camera and Start to pause.</div>';
   }
   dlg.scrollTop = 0;
 }
@@ -625,13 +625,14 @@ function readouts() {
             : 'RET';
   $('#gearState').style.color = f.gear === 1 ? '#a5fac3' : '#ffd195';
   $('#brakeState').hidden = !f.braking;
-  if (f.braking) $('#brakeState').textContent = f.assisting ? 'LAND' : 'BRK';
-  // Project the bore into either camera. Free look never steers the jet cannon.
+  if (f.braking) $('#brakeState').textContent = f.skimming ? 'SKIM' : f.assisting ? 'LAND' : 'BRK';
+  // Project the wing guns’ convergence point into either camera. Free look never steers the jet cannon.
   const sight = $('#sight');
   if (f.id === 2) {
-    const range = 500;
+    const range = wingGun.range;
     aim.copy(anchor).addScaledVector(f.forward, range);
-    aim.y -= 4.905 * ((range - 8.1) / (ROUND_SPEED + f.groundSpeed)) ** 2;
+    aim.y +=
+      f.spring + f.gunOffset() - 4.905 * ((range + wingGun.z) / (ROUND_SPEED + f.groundSpeed)) ** 2;
     aim.project(cam);
     sight.toggleAttribute(
       'hidden',
@@ -702,6 +703,7 @@ function menuDraw(dt, selecting) {
 function flightDraw(dt, init = false) {
   const f = flight,
     p = f.p;
+  streamer.syncRuins(f.ruins);
   streamer.plan(f.pos);
   streamer.pump();
   anchor.copy(f.pos).sub(origin);
@@ -722,6 +724,12 @@ function flightDraw(dt, init = false) {
   if (viewChange > 0) {
     viewChange = Math.max(0, viewChange - dt * 4.45);
     if (viewChange < 0.5) inside = desiredView;
+  }
+  // Keep the camera above the surface during a partial immersion.
+  if (f.overWater && deck.root.position.y < 0.38 && inside) {
+    inside = desiredView = false;
+    viewChange = 0;
+    lagQuat.copy(f.q);
   }
   const a = innerWidth / innerHeight;
   cam.clearViewOffset();
@@ -746,6 +754,7 @@ function flightDraw(dt, init = false) {
     const radius = size * (selected === 2 ? 1.24 : 1.29) * Math.max(1, 1.28 / a);
     lookQuat.copy(lagQuat).multiply(followQuat.setFromEuler(euler.set(freeY - 0.233, freeX, 0, 'YXZ')));
     direction.set(0, 0, 1).applyQuaternion(lookQuat);
+    if (f.overWater) anchor.y = Math.max(0.12, anchor.y);
     cam.position.copy(anchor).addScaledVector(direction, radius);
     // Sample the entire chase boom and lift the endpoint enough to clear ridgelines.
     let liftBy = 0;
@@ -770,6 +779,7 @@ function flightDraw(dt, init = false) {
   U.beam.copy(f.forward).addScaledVector(f.up, -0.091).normalize();
   U.fade = 1 - 0.83 * (1 - Math.abs(viewChange * 2 - 1));
   if (f.id === 2 && (f.fired || f.detonations.length)) audio.cannon(f);
+  if (f.contacts.some((e) => e.kind === 'plume')) audio.splash(0.54);
   effects.update(f, dt);
   render(anchor, Math.max(p.span, p.length), inside, airframe);
   readouts();
@@ -828,6 +838,7 @@ async function reset(next, retain = false, initial = false) {
         lagQuat.copy(flight.q);
       }
     }
+    streamer.syncRuins(flight?.ruins || null);
     const location = flight ? flight.pos : menuAt;
     await streamer.load(location, (t) =>
       progress(0.14 + 0.65 * t, flight ? 'Preparing runway' : 'Building landscape')
@@ -881,10 +892,12 @@ function loop(now) {
       if (flight.ended) {
         display('crash');
         crashStart = performance.now();
+        streamer.syncRuins(flight.ruins);
         effects.burst(flight, airframe);
         inside = desiredView = false;
         viewChange = 0;
-        audio.explode(flight.impact.strength, cfg);
+        if (flight.impact.water) audio.splash(flight.impact.strength, cfg);
+        else audio.explode(flight.impact.strength, cfg);
         crashDraw(0);
         return;
       }
@@ -897,7 +910,8 @@ function loop(now) {
       }
     } else if (state === 'crash') {
       // Keep the cinematic in real time, including on slow software renderers.
-      const remaining = 4.25 - effects.time;
+      const duration = flight.impact.water ? 3.1 : 4.25;
+      const remaining = duration - effects.time;
       let step = Math.min(remaining, Math.max(dt, (now - crashStart) * 0.001 - effects.time));
       while (step > 0.075) {
         effects.update(flight, 0.075);
@@ -905,7 +919,7 @@ function loop(now) {
         step -= 0.075;
       }
       crashDraw(Math.max(0, step));
-      if (effects.time >= 4.24999) display('ended');
+      if (effects.time >= duration - 0.00001) display('ended');
     } else if (['home', 'hangar', 'modes', 'routes'].includes(state)) {
       elapsed += dt;
       menuDraw(dt, state === 'hangar');
@@ -939,8 +953,10 @@ function crashDraw(dt) {
 function resized() {
   if (!gpu || !level || loading) return;
   resize();
-  if (effects?.blast) crashDraw(0);
-  else if (flight && state !== 'flight') flightDraw(0);
+  if (effects?.blast) {
+    cam.aspect = innerWidth / innerHeight;
+    crashDraw(0);
+  } else if (flight && state !== 'flight') flightDraw(0);
   else if (state === 'settings' || state === 'controls') menuDraw(0, false);
 }
 window.addEventListener('resize', resized);

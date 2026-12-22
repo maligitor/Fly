@@ -160,11 +160,46 @@ class SoundStage {
       this.burst('sine', 182, 65, 0.28, 0.122);
     }
     if (f.detonations.length) {
-      const hit = f.detonations[f.detonations.length - 1];
+      const hit = f.detonations.find((h) => h.building) || f.detonations[f.detonations.length - 1];
       const gain = 1 / (1 + f.pos.distanceTo(hit.at) / 820);
+      if (hit.surface === 'water') {
+        this.splash(gain * 0.52);
+        return;
+      }
+      if (hit.building) {
+        this.burst('noise', 715, 48, 2.25 * gain, 2.6, 0.09);
+        this.burst('sine', 94, 28, 0.82 * gain, 1.51, 0.08);
+        for (let i = 0; i < 7; i++)
+          this.burst(
+            'noise',
+            3100,
+            280,
+            gain * (0.32 - 0.026 * i),
+            0.31,
+            0.16 + i * 0.137 + Math.random() * 0.1
+          );
+      }
       this.burst('noise', 2200, 144, 0.7 * gain, 0.51);
       this.burst('sine', 122, 39, 0.62 * gain, 0.57);
     }
+  }
+  splash(strength, cfg) {
+    if (!this.ctx) return;
+    if (cfg) this.cue(cfg);
+    const gain = Math.min(1.38, strength);
+    this.burst('noise', 740, 155, gain * 1.31, 0.69);
+    this.burst('noise', 5700, 910, gain * 0.65, 1.38, 0.066);
+    this.burst('noise', 1700, 470, gain * 0.78, cfg ? 2.86 : 1.26, 0.17);
+    if (cfg)
+      for (let i = 0; i < 8; i++)
+        this.burst(
+          'noise',
+          4600,
+          620,
+          gain * 0.14,
+          0.14 + Math.random() * 0.29,
+          0.39 + Math.random() * 1.95
+        );
   }
   cue(cfg) {
     this.stop();

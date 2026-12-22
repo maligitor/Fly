@@ -225,8 +225,116 @@ function freeTree(obj) {
   });
   obj.removeFromParent();
 }
-function buildings(root, boxes, x, y, z, b) {
-  for (let a of boxes) {
+// Local, deterministic piles survive tile unloads without saving individual
+// debris meshes. Fractured concrete, torn cladding and exposed beams are batched.
+function rubble(b, lot, x, y, z) {
+  const { w, d, pile } = lot,
+    X = lot.x - x,
+    Z = lot.z - z,
+    Y = lot.y - y;
+  let step = 0;
+  const roll = () => earth.hash(Math.round(lot.x), Math.round(lot.z), 910 + step++);
+  const concrete = ['504e4a', '726b63', '9b9383', '383a3a', '656462', '83807b', 'ac9d88'].map((c) =>
+    colour(c, -3)
+  );
+  const soot = colour('302e2b', -3),
+    iron = colour('3b3631', -3);
+  const pick = () => concrete[Math.floor(roll() * concrete.length)];
+  // A burnt foundation and several interrupted bays of broken wall.
+  b.box(soot, X, Y - 1.86, Z, w, 4.1, d);
+  const nx = Math.max(3, Math.ceil(w / 7)),
+    nz = Math.max(3, Math.ceil(d / 7));
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < nz; j++) {
+      const u = (i + 0.2 + 0.6 * roll()) / nx - 0.5,
+        v = (j + 0.2 + 0.6 * roll()) / nz - 0.5;
+      const px = X + u * w,
+        pz = Z + v * d;
+      const h = pile * (1 - 1.37 * Math.max(Math.abs(u), Math.abs(v))) * (0.67 + 0.58 * roll());
+      const width = w / nx,
+        depth = d / nz;
+      b.box(
+        pick(),
+        px,
+        Y + h * 0.37,
+        pz,
+        width,
+        0.96 * h,
+        depth,
+        roll() * 0.44 - 0.22,
+        roll() * 2,
+        roll() * 0.48 - 0.24
+      );
+      // Sheared layers of floor plates, smaller fragments and occasional steel.
+      for (let k = 0; k < 3; k++) {
+        const dx = (roll() - 0.5) * width,
+          dz = (roll() - 0.5) * depth;
+        b.box(
+          pick(),
+          px + dx,
+          Y + h * (0.63 + 0.3 * roll()),
+          pz + dz,
+          width * (0.21 + roll() * 0.61),
+          0.25 + roll() * 0.65,
+          depth * (0.15 + roll() * 0.45),
+          (roll() - 0.5) * 1.38,
+          roll() * 3.14,
+          (roll() - 0.5) * 1.18
+        );
+      }
+      if (roll() < 0.33) {
+        const a = roll() * 3.14,
+          pitch = roll() * 1.12;
+        b.box(iron, px, Y + h, pz, 0.29, 0.31, depth * 1.5, pitch, a);
+        b.box(iron, px, Y + h + 0.13, pz, 0.47, 0.08, depth * 1.5, pitch, a);
+      }
+      if ((i === 0 || i === nx - 1 || j === 0 || j === nz - 1) && roll() < 0.41) {
+        const yaw = i === 0 || i === nx - 1 ? Math.PI / 2 : 0;
+        const wall = 1.18 + h * (0.45 + roll());
+        b.box(
+          pick(),
+          px,
+          Y + wall * 0.45,
+          pz,
+          width * 0.78,
+          wall,
+          0.48,
+          (roll() - 0.5) * 0.54,
+          yaw,
+          (roll() - 0.5) * 0.6
+        );
+        for (let k = 0; k < 3; k++) {
+          const xx = px + Math.cos(yaw) * k * 0.31,
+            zz = pz - Math.sin(yaw) * k * 0.31;
+          b.rod(iron, [xx, Y, zz], [xx + roll() * 0.48, Y + wall + roll(), zz - 0.2], 0.053, 0.042, 5);
+        }
+      }
+    }
+}
+function buildingBatch(root, boxes, x, y, z, airport = null) {
+  if (!boxes.length) return;
+  const data = root.userData;
+  data.lots = { boxes, x, y, z, airport };
+  rebuildLots(root, streamer.ruins);
+}
+function rebuildLots(root, ruins) {
+  const data = root.userData;
+  if (!data.lots) return;
+  const { boxes, x, y, z, airport } = data.lots;
+  const changed = boxes.filter((a) => ruins?.has(a.key));
+  if (data.damageCount === changed.length && (!changed.length || data.damageMap === ruins)) return;
+  if (data.structures) freeTree(data.structures);
+  data.damageMap = changed.length ? ruins : null;
+  data.damageCount = changed.length;
+  const b = new Builder(),
+    seen = new Set();
+  for (const a of boxes) {
+    const ruin = ruins?.get(a.key);
+    if (ruin) {
+      if (!seen.has(a.key)) rubble(b, ruin, x, y, z);
+      seen.add(a.key);
+      continue;
+    }
     const X = a.x - x,
       Z = a.z - z,
       Y = a.y - y;
@@ -254,6 +362,14 @@ function buildings(root, boxes, x, y, z, b) {
       for (let j = -a.d / 2 + 12; j < a.d / 2; j += 30)
         b.box('dadcd8', X - a.w * 0.51, Y + 5, Z + j, 15, 4, 4);
     } else if (a.h > 22) b.box('69777f', X, top + 1.1, Z, a.w * 0.4, 2, a.d * 0.4);
+  }
+  data.structures = b.mesh(root, GFX.city);
+  if (airport) {
+    if (data.lamps) freeTree(data.lamps);
+    data.lamps = lightDots(
+      root,
+      earth.airportLights(airport).filter((l) => earth.lampIntact(airport, l, ruins))
+    );
   }
 }
 function airportModel(a) {
@@ -305,8 +421,7 @@ function airportModel(a) {
     b.box('dddace', 232, 20, z, 1, 1, 6);
   }
   stripe(ground, 427, 0, 12, a.len * 0.77);
-  buildings(r, a.objects, a.x, a.y, a.z, b);
   b.mesh(r, GFX.city);
-  lightDots(r, earth.airportLights(a));
+  buildingBatch(r, a.objects, a.x, a.y, a.z, a);
   return r;
 }

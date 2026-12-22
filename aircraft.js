@@ -735,6 +735,55 @@ function aircraft(id) {
         ],
         s
       );
+      // Wing-mounted cannon. Its stepped barrel ends exactly at the shared
+      // muzzle point used by the shot and flash in both camera views.
+      const gx = s * wingGun.x,
+        gy = wingGun.y,
+        tip = wingGun.z;
+      const gunmetal = colour('222a35', 0.82);
+      const band = (from, to, r0, r1, finish) =>
+        b.rod(finish, [gx, gy, from], [gx, gy, to], r0, r1, 20);
+      // Swept mounting shoes, fairing, rear exhaust and the exposed breech.
+      b.box(carbon, gx, -0.147, 3.64, 0.47, 0.245, 1.48);
+      for (const side of [-1, 1])
+        b.box(steel, gx + side * 0.209, -0.17, 3.63, 0.054, 0.27, 1.36, 0, 0, -side * 0.13);
+      b.add(
+        ring(
+          [
+            [1.25, 0.16, 0.16],
+            [1.68, 0.286, 0.263],
+            [2.61, 0.296, 0.29],
+            [3.95, 0.288, 0.285],
+            [4.62, 0.253, 0.25],
+            [5.12, 0.17, 0.17],
+            [5.28, 0.118, 0.118],
+          ],
+          24
+        ),
+        carbon,
+        gx,
+        gy,
+        0
+      );
+      b.box(pearl, gx, gy + 0.191, 2.38, 0.33, 0.17, 1.18, -0.02);
+      b.box(steel, gx, gy + 0.23, 4.44, 0.29, 0.1, 0.72, 0.045);
+      band(1.36, 1.49, 0.224, 0.251, gold);
+      band(4.62, 4.76, 0.261, 0.247, gold);
+      band(5.19, 5.32, 0.159, 0.143, steel);
+      band(5.32, 5.34, 0.113, 0.113, tire);
+      for (let i = 0; i < 6; i++) {
+        b.box(tire, gx + 0.281 * s, gy, 2.21 + i * 0.19, 0.032, 0.168, 0.095, -0.34);
+        b.box(tire, gx, gy + 0.281, 2.02 + i * 0.132, 0.246, 0.017, 0.058);
+      }
+      band(tip + 0.19, 1.38, 0.094, 0.143, gunmetal);
+      band(0.47, 1.37, 0.162, 0.185, steel);
+      for (let i = 0; i < 5; i++) band(0.55 + i * 0.155, 0.61 + i * 0.155, 0.18, 0.18, gunmetal);
+      band(0.37, 0.48, 0.138, 0.17, gold);
+      band(tip, tip + 0.31, 0.161, 0.143, gunmetal);
+      band(tip, tip + 0.048, 0.168, 0.168, chrome);
+      band(tip - 0.003, tip, 0.12, 0.12, tire);
+      for (let i = 0; i < 3; i++)
+        b.box(tire, gx, gy + 0.14, tip + 0.093 + i * 0.081, 0.115, 0.026, 0.04);
       b.rod(gold, [s * 1.43, 0.097, -1.051], [s * 4.92, -0.041, 3.574], 0.042);
       b.rod(steel, [s * 1.766, 0.108, 0.49], [s * 4.49, -0.064, 4.584], 0.012);
       b.rod(steel, [s * 1.362, 0.164, 4.131], [s * 4.655, -0.017, 4.13], 0.009);

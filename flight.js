@@ -8,7 +8,9 @@ const rad = Math.PI / 180;
 const STEP = 1 / 120;
 const BRAKE_STEPS = Math.round(3 / STEP);
 const ROUND_SPEED = 650,
-  MAX_ROUNDS = 100;
+  MAX_ROUNDS = 200;
+// Shared by the model, the effect emitters and the trajectory integrator.
+const wingGun = { x: 4.24, y: -0.31, z: -0.56, range: 500 };
 const planes = [
   {
     name: 'Biplane',
@@ -148,10 +150,17 @@ class Flight {
     this.contacts = [];
     this.rounds = [];
     this.detonations = [];
+    this.ruins = new Map();
+    this.marks = [];
+    this.markRevision = 0;
+    this.overWater = this.skimming = false;
+    this.nextSplash = 0;
+    this.entrySpeed = 0;
     this.nextShot = 0;
     this.trigger = this.fired = false;
     this.sample = new V();
     this.rig = makeProbes(index);
+    this.waterlineProbe = { kind: 'hull', next: 0 };
     this.surface = 'pavement';
     this.tangent = this.cross = this.waterTime = this.spray = this.rough = this.waterLoad = 0;
     this.impact = null;
@@ -176,6 +185,7 @@ class Flight {
     }
   }
   step(keys, env) {
+    if (this.ended) return;
     const { p, pos, vel, air, omega, input, forward, up, right, accel, lift, tmp, world } = this,
       h = STEP;
     this.clock += h;
@@ -235,13 +245,24 @@ class Flight {
       on = this.ground,
       bank = this.bank;
     // Holding Brake near land helps the pilot settle onto the surface.
-    // Leave actual dives, water skims, takeoffs and normal flight alone.
+    // Over water the same control holds a low pass. Pulling up cancels it.
     const speed = Math.hypot(vel.x, vel.z),
       vy = vel.y;
     const floorHere = !on && this.clearance < 310 ? world.height(pos.x, pos.z) : 0;
     const agl = pos.y - p.gear - floorHere;
     const upright = up.y > 0.3 && vy > -Math.min(24, 7 + speed * 0.37);
     this.assisting = !on && !!keys.brake && floorHere > 0 && agl <= 300 && upright;
+    const waterLine = Math.max(this.gear * p.gear, [0.69, 3.14, 0.79][this.id]);
+    this.skimming =
+      !on &&
+      !!keys.brake &&
+      floorHere <= 0 &&
+      pos.y < 60 &&
+      pos.y > 0 &&
+      speed > p.rotate * 0.55 &&
+      upright &&
+      vy > -14 &&
+      keys.pitch < 0.25;
     const flare =
       floorHere > 0 && upright && (vy < -0.2 || this.assisting) && keys.pitch < 0.25
         ? clamp(1 - agl / Math.max(9, p.span * 0.45))
@@ -290,7 +311,11 @@ class Flight {
     omega.x += (torque(pr, omega.x, 0, 0.15) * h) / I[0];
     omega.y += (torque(yr, omega.y, 1, 0.18) * h) / I[1];
     omega.z += (torque(rr, omega.z, 2, 0.24) * h) / I[2];
-    if (this.assisting || flare) {
+    if (this.skimming) {
+      const pitchTarget = clamp((pos.y - waterLine) * -0.004, -0.09, 0.025);
+      omega.z = approach(omega.z, clamp((bank - input.z * 0.14) * 4, -1.9, 1.9), 16, h);
+      omega.x = approach(omega.x, clamp((pitchTarget - this.pitch) * 4, -1.2, 1.2), 16, h);
+    } else if (this.assisting || flare) {
       if (flare || (this.assisting && agl < 45)) this.measureSurface(floorHere);
       const level = this.assisting ? 1 : flare;
       const bankTarget = mix(input.z * 0.27, -this.cross, flare);
@@ -346,14 +371,25 @@ class Flight {
         const target = p.rotate * 1.06 * Math.sqrt(1.225 / density);
         const left = Math.max(1, BRAKE_STEPS - this.airBrakeSteps);
         this.airBrakeSteps = Math.min(BRAKE_STEPS, this.airBrakeSteps + 1);
-        const slowed = speed - Math.max(0, speed - target) / left;
+        // Restore the small speed loss from spray during a held skim.
+        const slowed =
+          this.skimming && speed < target
+            ? approach(speed, target, 1.3, h)
+            : speed - Math.max(0, speed - target) / left;
         const horizontal = Math.hypot(vel.x, vel.z);
-        if (horizontal > 0.01 && (this.assisting || (speed > target && horizontal > slowed))) {
+        if (
+          horizontal > 0.01 &&
+          (this.assisting || this.skimming || (speed > target && horizontal > slowed))
+        ) {
           vel.x *= slowed / horizontal;
           vel.z *= slowed / horizontal;
         }
       } else this.airBrakeSteps = 0;
-      if (this.assisting) {
+      if (this.skimming) {
+        const toSurface = waterLine - 0.12 - pos.y;
+        const wanted = clamp(1.45 * toSurface, -Math.min(8, 0.17 * speed), 4);
+        vel.y = approach(vy, wanted, pos.y < waterLine + 2 ? 18 : 5, h);
+      } else if (this.assisting) {
         this.throttle = approach(this.throttle, 0.2, 1.6, h);
         const descent = clamp(1.25 + agl * 0.15, 1.25, Math.min(10, 0.16 * speed + 1.25));
         // Measure descent relative to the slope, especially on a falling hillside.
@@ -370,6 +406,7 @@ class Flight {
     pos.addScaledVector(vel, h);
     this.groundSpeed = Math.hypot(vel.x, vel.z);
     const floor = world.height(pos.x, pos.z);
+    this.overWater = floor <= 0;
     this.clearance = pos.y - p.gear * (0.48 + 0.52 * this.gear) - Math.max(0, floor);
     this.ground = false;
     this.spray *= Math.exp(-8 * h);
@@ -393,20 +430,42 @@ class Flight {
     if (this.route && !this.ended) this.route.track(this, h, on);
     if (this.id === 2 && !this.ended) this.cannon(keys.fire || this.trigger, h);
   }
+  // Correct the visual pivot of the jet gear when its wheels carry weight.
+  gunOffset() {
+    const weight = this.overWater ? 0 : 1 - clamp((this.clearance - 0.01) / 1.29);
+    return (
+      -this.spring +
+      weight *
+        weight *
+        (3 - 2 * weight) *
+        (0.82 * Math.sin(this.pitch) - (this.p.gear - this.p.wheel) * (1 - Math.cos(this.pitch)))
+    );
+  }
+  muzzle(side) {
+    const m = new V(side * wingGun.x, wingGun.y, wingGun.z).applyQuaternion(this.q).add(this.pos);
+    m.y += this.gunOffset();
+    return m;
+  }
   cannon(fire, h) {
-    // The jet fires along its nose, independent of the camera. Positions stay in
-    // world space as the renderer moves its origin. The fixed clock limits fire rate.
     this.trigger = false;
-    if (fire && this.clock + 1e-8 >= this.nextShot && this.rounds.length < MAX_ROUNDS) {
+    if (
+      fire &&
+      this.id === 2 &&
+      !this.ended &&
+      this.clock + 1e-8 >= this.nextShot &&
+      this.rounds.length <= MAX_ROUNDS - 2
+    ) {
       this.nextShot = this.clock + 0.2;
       this.fired = true;
-      this.rounds.push({
-        p: this.pos.clone().addScaledVector(this.forward, 8.1),
-        v: this.forward.clone().multiplyScalar(ROUND_SPEED + this.groundSpeed),
-        age: 0,
-        clear: 0,
-        kind: 7,
-      });
+      // The pair converges on the sight line. Looking around never steers a shot.
+      for (const side of [-1, 1]) {
+        const p = this.muzzle(side);
+        const v = new V(-side * wingGun.x, -wingGun.y, -wingGun.range - wingGun.z)
+          .normalize()
+          .applyQuaternion(this.q)
+          .multiplyScalar(ROUND_SPEED + this.groundSpeed);
+        this.rounds.push({ p, v, side, age: 0, clear: 0, kind: 7 });
+      }
     }
     for (let i = this.rounds.length - 1; i >= 0; i--) {
       const b = this.rounds[i];
@@ -414,7 +473,27 @@ class Flight {
       b.v.y -= 9.81 * h;
       if (this.sweepRound(b, h)) {
         if (this.detonations.length >= 32) this.detonations.shift();
-        this.detonations.push({ at: b.p, velocity: b.v, clock: this.clock });
+        const hit = {
+          at: b.p,
+          velocity: b.v,
+          clock: this.clock,
+          surface: b.surface,
+          building: b.building,
+        };
+        this.detonations.push(hit);
+        const size =
+          b.surface === 'water'
+            ? -12
+            : b.building
+              ? 13
+              : b.surface === 'tree'
+                ? 5
+                : b.surface === 'fixture'
+                  ? 3.8
+                  : 7;
+        if (this.marks.length === 512) this.marks.shift();
+        this.marks.push({ at: b.p, size, clock: this.clock });
+        this.markRevision++;
         this.rounds.splice(i, 1);
       } else if (b.age >= 20) this.rounds.splice(i, 1);
     }
@@ -440,12 +519,34 @@ class Flight {
         const floor = Math.max(0, world.height(x, z));
         if (y <= floor) {
           p.y = floor;
+          b.surface = floor > 0 ? 'land' : 'water';
           return true;
         }
-        if (world.treeHit?.(x, z, y, 0.28)) return true;
+        if (world.treeHit?.(x, z, y, 0.28)) {
+          b.surface = 'tree';
+          return true;
+        }
       }
-      if (agl < 280 && world.hit(x, z, y, 0.28)) return true;
-      if (agl < 80 && world.fixtureHit?.(x, z, y, 0.28)) return true;
+      if (agl < 280) {
+        const lot = world.buildingAt?.(x, z, y, 0.28, this.ruins);
+        if (lot) {
+          if (this.ruins.has(lot.key)) b.surface = 'rubble';
+          else {
+            b.surface = 'building';
+            b.building = world.footprint(lot);
+            this.ruins.set(lot.key, b.building);
+          }
+          return true;
+        }
+        if (!world.buildingAt && world.hit(x, z, y, 0.28)) {
+          b.surface = 'structure';
+          return true;
+        }
+      }
+      if (agl < 80 && world.fixtureHit?.(x, z, y, 0.28, this.ruins)) {
+        b.surface = 'fixture';
+        return true;
+      }
     }
     return false;
   }
@@ -468,7 +569,7 @@ class Flight {
   }
   emit(probe, kind, point, height, intensity) {
     if (this.clock < probe.next) return;
-    probe.next = this.clock + (kind === 'water' ? 0.026 : 0.064);
+    probe.next = this.clock + (kind === 'water' ? 0.045 : 0.064);
     if (this.contacts.length >= 80) this.contacts.shift();
     this.contacts.push({
       kind,
@@ -485,23 +586,27 @@ class Flight {
   probeContacts(h, overWater = true) {
     const { world, pos, vel, groundSpeed: s, sample: t, p } = this;
     let wet = 0,
-      strongest = 0,
-      drag = 0,
-      roll = 0,
-      press = 0,
-      skip = false,
-      lead;
-    const nearWater = overWater && pos.y < p.span * 0.55 + 5;
+      actual = 0,
+      deepest = 0,
+      peak = -Infinity,
+      load = 0,
+      strength = 0;
+    const nearWater = pos.y < Math.max(p.length, p.span) * 0.62 + 5;
     const nearTrees = this.clearance < 55;
-    // Obstacle and water contacts are local. A wing brushing dry terrain
-    // cannot veto a safe touchdown before the wheels reach the ground.
+    const down = Math.max(0, -vel.y);
+    const crest = clamp(0.26 + s * 0.006, 0.26, 0.78);
+    let splashX = pos.x,
+      splashZ = pos.z,
+      tipX = pos.x,
+      tipZ = pos.z,
+      breaking = false;
     for (const b of this.rig) {
-      if (b.kind === 'wheel' && this.gear < 0.05) continue;
       const wheel = b.kind === 'wheel';
+      if (wheel && this.gear < 0.05) continue;
       t.set(b.x, wheel ? b.y * (0.48 + 0.52 * this.gear) : b.y, b.z)
         .applyQuaternion(this.q)
         .add(pos);
-      if (world.hit(t.x, t.z, t.y, b.pad)) {
+      if (world.hit(t.x, t.z, t.y, b.pad, this.ruins)) {
         this.fail('Building collision', t);
         return;
       }
@@ -509,52 +614,97 @@ class Flight {
         this.fail('Tree collision', t);
         return;
       }
-      if (!nearWater || t.y > 0 || world.height(t.x, t.z) > 0) continue;
-      // Local vertical velocity includes roll and pitch rates at the extremity.
-      const depth = -t.y;
-      const sink = Math.max(0, -vel.y - this.omega.z * b.x + this.omega.x * b.z);
-      const incidence = Math.abs(this.pitch) * 0.8 + Math.abs(this.bank) * 0.38 + sink / (s + 1);
-      const factor = wheel ? 0.52 : b.kind === 'wing' ? 0.93 : 1.72;
-      const load = (0.11 + depth * 2.65) * factor * (1 + incidence + 0.57 * this.waterTime);
-      const power = clamp((0.19 + s / 96 + sink * 0.07) * Math.sqrt(load) * 1.46, 0.08, 2.2);
-      this.emit(b, 'water', t, 0, power);
-      wet++;
-      drag += load;
-      roll += (load * b.x) / (p.span * 0.5);
-      press += (load * b.z) / p.length;
-      if (load > strongest) {
-        strongest = load;
-        lead = b;
+      if (!nearWater) continue;
+      if (t.y > peak) {
+        peak = t.y;
+        tipX = t.x;
+        tipZ = t.z;
       }
-      this.spray = Math.max(this.spray, power);
-      if (
-        depth > (wheel ? p.wheel * 1.52 : b.kind === 'wing' ? 0.42 : 0.34) ||
-        sink > p.sink * 1.55 ||
-        pos.y < 0.05
-      )
-        skip = true;
+      // Wave crests catch low tips, pods and tires before the mean water level.
+      const margin = wheel || b.kind === 'wing' || b.kind === 'gun' ? crest : crest * 0.55;
+      if (t.y > margin || world.height(t.x, t.z) > 0) continue;
+      const depth = Math.max(0, -t.y);
+      const contact = clamp(1 - t.y / margin, 0.05, 1);
+      const sink = Math.max(0, -vel.y - this.omega.z * b.x + this.omega.x * b.z);
+      const k = clamp((0.52 + s / 105 + sink * 0.085 + depth * 0.55) * Math.sqrt(contact), 0.18, 2.45);
+      wet++;
+      if (depth > 0) actual++;
+      if (k > strength) {
+        strength = k;
+        splashX = t.x;
+        splashZ = t.z;
+      }
+      deepest = Math.max(deepest, depth);
+      load += contact * (wheel ? 0.35 : 1);
+      // Only surface-breaking parts throw fresh spray.
+      if (t.y > -1.6) {
+        breaking = true;
+        this.emit(b, 'water', t, 0, k);
+      }
     }
     if (!wet) {
-      this.waterTime = Math.max(0, this.waterTime - 4 * h);
-      this.waterLoad = Math.max(0, this.waterLoad - 2 * h);
+      this.waterTime = this.waterLoad = this.entrySpeed = 0;
       return;
     }
     this.waterTime += h;
-    const resistance = Math.min(75, (drag * (1 + s * s * 0.0041)) / Math.sqrt(wet));
-    this.waterLoad += (h * resistance) / (5 + s * 0.085);
-    if (skip || this.waterTime > 1.1 || this.waterLoad > 1.12 || strongest * s > 212) {
-      t.set(lead.x, lead.y, lead.z).applyQuaternion(this.q).add(pos);
-      t.y = 0;
-      this.fail('Water contact', t);
+    this.spray = Math.max(this.spray, strength);
+    this.waterLoad = approach(this.waterLoad, load, 7, h);
+    if (actual) this.entrySpeed = Math.max(this.entrySpeed, down);
+    if (actual && down > 9 && this.clock >= this.nextSplash) {
+      this.nextSplash = this.clock + 1.4;
+      this.contacts.push({
+        kind: 'plume',
+        x: splashX,
+        y: 0,
+        z: splashZ,
+        vx: vel.x,
+        vz: vel.z,
+        intensity: clamp(0.7 + down / 36 + p.span / 65, 1, 2.5),
+        clock: this.clock,
+      });
+    }
+    // No damage clock. Even a long skim remains recoverable until the last
+    // extremity, including the vertical stabilizer, goes under.
+    if (overWater && peak <= 0) {
+      this.ended = 'Fully submerged';
+      this.impact = {
+        water: true,
+        at: new V(pos.x, 0, pos.z),
+        velocity: vel.clone(),
+        strength: clamp(0.85 + this.entrySpeed / 55 + p.span / 65, 1, 2.3),
+      };
+      this.vel.set(0, 0, 0);
+      this.throttle = this.engine = this.speed = this.groundSpeed = 0;
+      this.rounds.length = 0;
+      this.skimming = this.trigger = this.fired = false;
       return;
     }
-    const decel = clamp((resistance * h) / Math.max(0.01, s));
-    vel.x *= 1 - decel;
-    vel.z *= 1 - decel;
-    vel.y += Math.min(6, resistance * 0.29) * h;
-    this.omega.z += roll * h * Math.min(1.3, s * 0.014);
-    this.omega.x -= press * h * 0.35;
-    this.omega.y -= roll * h * 0.45;
+    // The waterline can fall between two samples while the tail or a wing
+    // still sticks out. Keep emitting where the last visible section meets the sea.
+    if (!breaking && overWater && pos.y < 0 && peak > 0) {
+      const u = -pos.y / (peak - pos.y);
+      t.set(mix(pos.x, tipX, u), 0, mix(pos.z, tipZ, u));
+      this.emit(this.waterlineProbe, 'water', t, 0, clamp(0.5 + down * 0.14, 0.48, 1.75));
+    }
+    if (!actual) return;
+    const immersed = clamp(-pos.y / p.gear);
+    const drag = clamp(0.015 * load + deepest * 0.07 + immersed * 2.8, 0, 4);
+    const friction = Math.exp(-h * (this.skimming ? Math.min(drag, 0.009) : drag));
+    vel.x *= friction;
+    vel.z *= friction;
+    this.groundSpeed = Math.hypot(vel.x, vel.z);
+    // Planing at speed cushions a shallow touch. Let the pilot pull clear
+    // or continue down. A deep plunge loses speed and sinks through the spray.
+    if (this.skimming) return;
+    if (s > p.rotate * 0.48 && down < 12 && this.up.y > 0.46 && this.input.x > -0.53 && pos.y > 0) {
+      const liftOut = this.input.x > 0.12 ? 1.4 + this.input.x * 5 : 0;
+      const push = clamp((deepest - 0.13) * 2.2, -0.45, 2.5) + liftOut;
+      if (vel.y < push) vel.y = approach(vel.y, push, 23, h);
+    } else if (pos.y <= 0) {
+      this.omega.multiplyScalar(Math.exp(-h * 3));
+      const sink = this.input.x > 0.25 && s > p.rotate * 0.55 && this.up.y > 0.52 ? 2.8 : -3.8;
+      vel.y = approach(vel.y, sink, 2.4, h);
+    }
   }
   measureSurface(y) {
     const { world, pos, forward, right, id } = this;
@@ -672,13 +822,16 @@ function makeProbes(id) {
     add('wing', 4, -1.17, 0.5);
     add('tail', 6.2, 1.24, 16.56);
   } else {
+    add('gun', wingGun.x, wingGun.y - 0.14, wingGun.z);
+    add('gun', wingGun.x, wingGun.y - 0.28, 2.8);
     add('wing', 5.22, -0.13, 4.32);
     add('wing', 3, -0.21, 2.87);
     add('engine', 1.02, -0.79, -1.94);
     add('tail', 2.61, -0.1, 6.47);
   }
   add('nose', 0, [-0.18, -0.42, -0.14][id], [-3.31, -19.12, -7.84][id]);
-  add('fin', 0, [1.2, 6.68, 3.26][id], [3.61, 16.9, 5.89][id]);
+  add('canopy', 0, [1.22, 2.12, 1.42][id], [0, -7, -2.78][id]);
+  add('fin', 0, [1.24, 7.81, 3.28][id], [3.61, 16.9, 5.89][id]);
   for (let j = -2; j <= 2; j++)
     add(
       'hull',
