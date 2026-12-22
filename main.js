@@ -53,6 +53,7 @@ let dispatch = null,
 let stickX = 0,
   stickY = 0,
   brake = false,
+  firing = false,
   drag = null,
   inside = true,
   viewChange = 0,
@@ -71,7 +72,7 @@ let last = 0,
   samples = 0,
   environmentT = 0,
   lost = false;
-const controls = { pitch: 0, roll: 0, power: 0, brake: false },
+const controls = { pitch: 0, roll: 0, power: 0, brake: false, fire: false },
   env = { weather: 0, turb: true };
 const direction = vec(),
   aim = vec(),
@@ -106,7 +107,9 @@ const delay = (t) => new Promise((r) => setTimeout(r, t));
 function release() {
   keys.clear();
   stickX = stickY = 0;
-  brake = false;
+  brake = firing = false;
+  if (flight) flight.trigger = false;
+  $('#fire').classList.remove('active');
   drag = null;
   $('#stick i').style.transform = 'none';
   $('#brake').classList.remove('active');
@@ -126,6 +129,7 @@ function display(name) {
     if (name !== 'crash' && name !== 'complete') audio.hush();
   } else {
     $('#touch').hidden = cfg.touch === 2 || (cfg.touch === 0 && !isTouch());
+    $('#fire').hidden = selected !== 2;
     $('#landing').disabled = selected === 0;
     $('#landing').textContent = selected === 0 ? 'Fixed' : 'Gear';
   }
@@ -266,7 +270,8 @@ function page(which) {
       ['Bank or steer', 'A D ← →'],
       ['Throttle up / down', 'Shift Ctrl'],
       ['Landing gear', 'G'],
-      ['Wheel brakes', 'B'],
+      ['Landing assist / brake', 'B'],
+      ['Fire jet cannon', 'Space'],
       ['Cockpit / chase', '1 2'],
       ['Look around', 'Drag'],
       ['Pause', 'Esc'],
@@ -289,7 +294,7 @@ function page(which) {
             '</span></div>'
         )
         .join('') +
-      '</div><div class="guide"><b>Takeoff</b> &nbsp; Raise the throttle to 100%. Pull back gently near 80 km/h in the biplane, 250 in the passenger plane or 210 in the jet. Ease off as the nose rises.<br><br><b>Touch</b> &nbsp; Pull the left stick down to climb. Slide the orange lever for power. Drag the scenery to look around.<br><br><b>Gamepad</b> &nbsp; Steer with the left stick and look with the right. Use the triggers for power, A for brakes, B for gear, Y for camera and Start to pause.</div>';
+      '</div><div class="guide"><b>Takeoff</b> &nbsp; Raise the throttle to 100%. Pull back gently near 80 km/h in the biplane, 250 in the passenger plane or 210 in the jet. Ease off as the nose rises.<br><br><b>Landing</b> &nbsp; Aim for open ground. Hold B or Brake below 300 m above land to slow down, level the wings and descend. Keep holding for three seconds after touchdown to stop. Gear extends automatically.<br><br><b>Jet</b> &nbsp; Aim with the small ring. Tap or hold Space, Fire or gamepad X to shoot explosive rounds.<br><br><b>Touch</b> &nbsp; Pull the left stick down to climb. Slide the orange lever for power. Drag the scenery to look around.<br><br><b>Gamepad</b> &nbsp; Steer with the left stick and look with the right. Use the triggers for power, A for brakes, B for gear, Y for camera and Start to pause.</div>';
   }
   dlg.scrollTop = 0;
 }
@@ -403,7 +408,7 @@ document.addEventListener('input', (e) => {
   persist();
 });
 const boundCodes =
-  'KeyW KeyS KeyA KeyD KeyG KeyB ShiftLeft ShiftRight ControlLeft ControlRight ArrowUp ArrowDown ArrowLeft ArrowRight Digit1 Digit2 Numpad1 Numpad2 Escape'.split(
+  'KeyW KeyS KeyA KeyD KeyG KeyB Space ShiftLeft ShiftRight ControlLeft ControlRight ArrowUp ArrowDown ArrowLeft ArrowRight Digit1 Digit2 Numpad1 Numpad2 Escape'.split(
     ' '
   );
 window.addEventListener('keydown', (e) => {
@@ -422,6 +427,7 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
+  if (e.code === 'Space' && flight.id === 2) flight.trigger = true;
   if (e.code === 'KeyG') flight.toggleGear();
   if (e.code === 'Digit1' || e.code === 'Numpad1') cameraToggle(true);
   if (e.code === 'Digit2' || e.code === 'Numpad2') cameraToggle(false);
@@ -482,6 +488,19 @@ function lever(e) {
 }
 held($('#thrust'), lever, lever, () => {});
 held(
+  $('#fire'),
+  () => {
+    if (state !== 'flight' || flight.id !== 2) return;
+    firing = flight.trigger = true;
+    $('#fire').classList.add('active');
+  },
+  () => {},
+  () => {
+    firing = false;
+    $('#fire').classList.remove('active');
+  }
+);
+held(
   $('#brake'),
   () => {
     brake = true;
@@ -535,6 +554,7 @@ function getControls(dt) {
   let pitch = key('ArrowDown', 'KeyS') - key('ArrowUp', 'KeyW') + stickY;
   let roll = key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA') + stickX;
   let power = key('ShiftLeft', 'ShiftRight') - key('ControlLeft', 'ControlRight'),
+    shooting = keys.has('Space') || firing,
     braking = keys.has('KeyB') || brake;
   const pad = gamepad();
   if (pad) {
@@ -546,6 +566,7 @@ function getControls(dt) {
     pitch += axis(1);
     roll += axis(0);
     braking ||= down(0);
+    shooting ||= down(2);
     power += (pad.buttons[7]?.value || 0) - (pad.buttons[6]?.value || 0);
     if (down(1) && !previousButtons[1]) flight.toggleGear();
     if (down(3) && !previousButtons[3]) cameraToggle(!desiredView);
@@ -561,6 +582,7 @@ function getControls(dt) {
   controls.roll = clamp(roll * cfg.sensitivity, -1, 1);
   controls.power = clamp(power, -1, 1);
   controls.brake = !!braking;
+  controls.fire = flight.id === 2 && !!shooting;
   return controls;
 }
 function wx(initial, dt) {
@@ -603,6 +625,22 @@ function readouts() {
             : 'RET';
   $('#gearState').style.color = f.gear === 1 ? '#a5fac3' : '#ffd195';
   $('#brakeState').hidden = !f.braking;
+  if (f.braking) $('#brakeState').textContent = f.assisting ? 'LAND' : 'BRK';
+  // Project the bore into either camera. Free look never steers the jet cannon.
+  const sight = $('#sight');
+  if (f.id === 2) {
+    const range = 500;
+    aim.copy(anchor).addScaledVector(f.forward, range);
+    aim.y -= 4.905 * ((range - 8.1) / (ROUND_SPEED + f.groundSpeed)) ** 2;
+    aim.project(cam);
+    sight.toggleAttribute(
+      'hidden',
+      aim.z > 1 || aim.z < 0 || Math.abs(aim.x) > 0.97 || Math.abs(aim.y) > 0.94
+    );
+    sight.style.left = 50 + 50 * aim.x + '%';
+    sight.style.top = 50 - 50 * aim.y + '%';
+    sight.classList.toggle('hot', f.nextShot - f.clock > 0.1);
+  } else sight.setAttribute('hidden', '');
   if (!$('#touch').hidden) {
     $('#thrust i').style.height = percent;
     $('#thrust b').style.bottom = 'calc(' + percent + ' - ' + 14 * f.throttle + 'px)';
@@ -731,6 +769,7 @@ function flightDraw(dt, init = false) {
   U.headlamp.copy(anchor).addScaledVector(f.forward, p.length * 0.34);
   U.beam.copy(f.forward).addScaledVector(f.up, -0.091).normalize();
   U.fade = 1 - 0.83 * (1 - Math.abs(viewChange * 2 - 1));
+  if (f.id === 2 && (f.fired || f.detonations.length)) audio.cannon(f);
   effects.update(f, dt);
   render(anchor, Math.max(p.span, p.length), inside, airframe);
   readouts();

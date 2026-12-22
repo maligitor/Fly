@@ -259,7 +259,6 @@ function buildings(root, boxes, x, y, z, b) {
 function airportModel(a) {
   const r = new THREE.Group(),
     b = new Builder(),
-    dots = [],
     end = a.len * 0.5;
   const ground = colour('47494b', -1),
     tarmac = colour('686c6b', -1),
@@ -275,8 +274,6 @@ function airportModel(a) {
   for (let z of [0, -a.len * 0.451, a.len * 0.451, -a.len * 0.26, a.len * 0.26]) {
     stripe(ground, 89, z, 144, 28, 0.05);
     stripe(yellow, 94, z, 0.001 + 114, 0.35);
-    for (let m = -1; m <= 1; m += 2)
-      for (let x = 42; x < 151; x += 14) dots.push([x, 0.28, z + 13 * m, '5cbcff']);
   }
   for (let z = -end + 145; z < end - 130; z += 60) stripe(white, 0, z, 0.97, 31);
   for (let s of [-1, 1]) {
@@ -287,26 +284,8 @@ function airportModel(a) {
       for (let n of [165, 474, 620, 775])
         for (let i = 0; i < (n > 474 ? 2 : 3); i++)
           stripe(white, s * (10 + i * 3.2), d * (end - n), 1.82, 24);
-      for (let x = 1; x <= 30; x += 3)
-        dots.push([s * x, 0.3, d * (end - 3), d > 0 ? '69ffe6' : 'ff6d47']);
     }
-    for (let z = -end; z <= end; z += 42) dots.push([29.55 * s, 0.28, z, 'ffe3a2']);
-    for (let z = -end * 0.9; z < end * 0.9; z += 38) dots.push([151 + s * 14, 0.29, z, '4799ff']);
   }
-  // Approach bars and centreline lights on the long strips.
-  if (a.long)
-    for (const s of [-1, 1]) {
-      for (let j = 1; j <= 15; j++) {
-        const z = s * (end + j * 30);
-        const hh = Math.max(0, earth.height(a.x, a.z + z) - a.y) + 0.4;
-        for (let dx of j % 5 === 0 ? [-15, -10, -5, 0, 5, 10, 15] : [-2, 0, 2])
-          dots.push([dx, hh, z, 'ffe3b2']);
-      }
-      for (let z = 24; z < end - 20; z += 30)
-        dots.push([0, 0.174, s * z, z > end - 460 ? 'ff7765' : 'fffcea']);
-      dots.push([294, 62, -a.len * 0.062, 'ff4c39']);
-      for (let j = 0; j < 5; j++) dots.push([272, 16, s * (a.len * 0.106 + 101 * j), 'ffe7b9']);
-    }
   const [c, map] = canvasMap(256, 512);
   c.font = '900 300px Arial';
   c.textAlign = 'center';
@@ -324,11 +303,10 @@ function airportModel(a) {
   for (let z = -end * 0.45; z < end * 0.45; z += 110) {
     b.rod('666769', [232, 0, z], [232, 20, z], 0.35, 0.18);
     b.box('dddace', 232, 20, z, 1, 1, 6);
-    dots.push([231, 20, z, 'ffe3a5']);
   }
   stripe(ground, 427, 0, 12, a.len * 0.77);
   buildings(r, a.objects, a.x, a.y, a.z, b);
   b.mesh(r, GFX.city);
-  lightDots(r, dots);
+  lightDots(r, earth.airportLights(a));
   return r;
 }

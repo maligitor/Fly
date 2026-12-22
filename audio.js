@@ -142,7 +142,29 @@ class SoundStage {
       o.s.frequency.setValueAtTime(start, t);
       o.s.frequency.exponentialRampToValueAtTime(end, t + duration * 0.48);
     }
+    // Repeated jet bursts must release finished sources while the engine runs.
+    o.s.onended = () => {
+      const i = this.nodes.indexOf(o);
+      if (i < 0) return;
+      this.nodes.splice(i, 1);
+      o.s.disconnect();
+      o.vol.disconnect();
+      o.eq.disconnect();
+    };
     o.s.stop(t + duration + 0.04);
+  }
+  cannon(f) {
+    if (!this.ctx) return;
+    if (f.fired) {
+      this.burst('noise', 5200, 440, 0.41, 0.105);
+      this.burst('sine', 182, 65, 0.28, 0.122);
+    }
+    if (f.detonations.length) {
+      const hit = f.detonations[f.detonations.length - 1];
+      const gain = 1 / (1 + f.pos.distanceTo(hit.at) / 820);
+      this.burst('noise', 2200, 144, 0.7 * gain, 0.51);
+      this.burst('sine', 122, 39, 0.62 * gain, 0.57);
+    }
   }
   cue(cfg) {
     this.stop();

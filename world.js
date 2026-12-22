@@ -344,6 +344,74 @@ function geography() {
     blocks.set(k, lots);
     return lots;
   }
+  // Build each strip's light positions once. Rendering and cannon contact
+  // use the same points, including approach bars beyond the paved surface.
+  function airportLights(a) {
+    if (a.lights) return a.lights;
+    const dots = [],
+      end = a.len * 0.5;
+    for (const z of [0, -a.len * 0.451, a.len * 0.451, -a.len * 0.26, a.len * 0.26])
+      for (const m of [-1, 1])
+        for (let x = 42; x < 151; x += 14) dots.push([x, 0.28, z + 13 * m, '5cbcff']);
+    for (const s of [-1, 1]) {
+      for (const d of [-1, 1])
+        for (let x = 1; x <= 30; x += 3)
+          dots.push([s * x, 0.3, d * (end - 3), d > 0 ? '69ffe6' : 'ff6d47']);
+      for (let z = -end; z <= end; z += 42) dots.push([29.55 * s, 0.28, z, 'ffe3a2']);
+      for (let z = -end * 0.9; z <= end * 0.9; z += 38) dots.push([151 + s * 14, 0.29, z, '4799ff']);
+      if (!a.long) continue;
+      for (let j = 1; j <= 15; j++) {
+        const z = s * (end + j * 30),
+          hh = Math.max(0, height(a.x, a.z + z) - a.y) + 0.4;
+        for (const dx of j % 5 === 0 ? [-15, -10, -5, 0, 5, 10, 15] : [-2, 0, 2])
+          dots.push([dx, hh, z, 'ffe3b2']);
+      }
+      for (let z = 24; z < end - 20; z += 30)
+        dots.push([0, 0.174, s * z, z > end - 460 ? 'ff7765' : 'fffcea']);
+      for (let j = 0; j < 5; j++) dots.push([272, 16, s * (a.len * 0.106 + 101 * j), 'ffe7b9']);
+    }
+    if (a.long) dots.push([294, 62, -a.len * 0.062, 'ff4c39']);
+    for (let z = -end * 0.9; z < end * 0.9; z += 110) dots.push([231, 20, z, 'ffe3a5']);
+    a.lights = dots.sort((left, right) => left[2] - right[2]);
+    return a.lights;
+  }
+  function fixtureHit(x, z, y, pad) {
+    const a = closest(x, z);
+    x -= a.x;
+    z -= a.z;
+    y -= a.y;
+    if (x < -32 || x > 385 || y < 0 || y > 64 || Math.abs(z) > a.len * 0.5 + 451) return false;
+    if (
+      Math.abs(x - 294) < 0.36 + pad &&
+      Math.abs(z + a.len * 0.062) < 0.36 + pad &&
+      y >= 51 &&
+      y <= 62
+    )
+      return true;
+    if (Math.abs(x - 232) < 0.5 + pad) {
+      const offset = z + a.len * 0.45;
+      const row = Math.round(offset / 110);
+      const dz = Math.abs(offset - row * 110);
+      if (
+        row >= 0 &&
+        row * 110 < a.len * 0.9 &&
+        ((dz < 0.35 + pad && y < 20) || (dz < 3 + pad && Math.abs(y - 20) < 0.5 + pad))
+      )
+        return true;
+    }
+    const lights = airportLights(a),
+      r = 0.16 + pad;
+    let lo = 0,
+      hi = lights.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (lights[mid][2] < z - r) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let j = lo; j < lights.length && lights[j][2] <= z + r; j++)
+      if (Math.abs(lights[j][0] - x) < r && Math.abs(lights[j][1] - y) < r) return true;
+    return false;
+  }
   function hit(x, z, y, pad) {
     const a = closest(x, z);
     const inside = (b) =>
@@ -363,6 +431,8 @@ function geography() {
     forest,
     grove,
     treeHit,
+    fixtureHit,
+    airportLights,
     surface,
     urban,
     closest,

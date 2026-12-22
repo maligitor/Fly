@@ -626,6 +626,26 @@ kbd {
   align-items: end;
   gap: 14px;
 }
+#sight {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  color: #c8ffeb;
+  filter: drop-shadow(0 1px 1.5px #03121d);
+  pointer-events: none;
+}
+#sight.hot {
+  color: #ffb55c;
+}
+#levers #fire {
+  border-color: #ffa878;
+  color: #fff0d7;
+  background: #74291dcc;
+}
+#levers #fire.active {
+  background: #e1541a;
+}
 #levers button {
   margin-top: 10px;
   width: 70px;

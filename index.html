@@ -179,11 +179,17 @@
           <svg><use href="#pause" /></svg>
         </button>
       </div>
+      <svg id="sight" viewBox="-18 -18 36 36" hidden aria-hidden="true">
+        <circle r="1.7" fill="currentColor"/>
+        <path fill="none" stroke="currentColor" stroke-width="1.65"
+          d="M-10-4a11 11 0 0 1 6-6M4-10a11 11 0 0 1 6 6M10 4a11 11 0 0 1-6 6M-4 10a11 11 0 0 1-6-6M0-16v8M-16 0h8M8 0h8"/>
+      </svg>
       <div id="touch" hidden>
         <div id="stick"><i></i></div>
         <div id="levers">
           <div id="thrust"><i></i><b></b></div>
           <div>
+            <button id="fire" hidden>Fire</button>
             <button id="landing" data-action="gear-toggle">Gear</button
             ><button id="brake">Brake</button>
           </div>

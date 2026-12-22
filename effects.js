@@ -7,7 +7,14 @@ varying vec4 shape;varying float altitude;
 void main(){
  v=uv*2.-1.;shape=traits;
  vec4 q=viewMatrix*vec4(center.xyz,1.);
- if(traits.x==1.){
+ if(traits.x==7.){
+   // Stretch each tracer along its projected path, even in a bank or free look.
+   vec3 dir=mat3(viewMatrix)*normalize(traits.yzw);
+   vec2 line=dir.xy+q.xy*dir.z/max(-q.z,.1);
+   vec2 axis=length(line)>.0001?normalize(line):vec2(0.,1.);
+   q.xyz-=dir*(1.-v.y)*5.;
+   q.xy+=(vec2(axis.y,-axis.x)*v.x+axis*v.y)*center.w;
+ }else if(traits.x==1.){
    vec2 a=vec2(cos(traits.z),sin(traits.z));
    vec2 delta=(v.x*vec2(a.y,-a.x)+v.y*a*1.68)*center.w;
    q=viewMatrix*vec4(center.xyz+vec3(delta.x,0.,delta.y),1.);
@@ -29,6 +36,11 @@ void main(){
  float kind=floor(shape.x+.5),t=shape.y;
  float radius=length(v);
  if(radius>1.)discard;
+ if(kind==7.){
+   float glow=1.-smoothstep(.12,.97,radius);
+   gl_FragColor=vec4(mix(vec3(1.,.32,.035),vec3(1.8,1.3,.61),glow),glow);
+   return;
+ }
  float n=fbm(v*3.1+shape.z*21.+vec2(0.,1.4*t));
  float rough=radius+(n-.5)*.67;
  float a=sat((1.-rough)*1.87)*(1.-smoothstep(.43,1.,t));
@@ -74,9 +86,10 @@ class Effects {
     for (const k of ['center', 'traits'])
       this.geo.setAttribute(
         k,
-        new THREE.InstancedBufferAttribute(new Float32Array(this.pool.length * 4), 4).setUsage(
-          THREE.DynamicDrawUsage
-        )
+        new THREE.InstancedBufferAttribute(
+          new Float32Array((this.pool.length + MAX_ROUNDS) * 4),
+          4
+        ).setUsage(THREE.DynamicDrawUsage)
       );
     this.sheet = new THREE.Mesh(
       this.geo,
@@ -96,7 +109,8 @@ class Effects {
     this.debris.length = this.live.length = 0;
     this.geo.instanceCount = 0;
     this.sheet.visible = false;
-    this.blast = null;
+    this.blast = this.lastHit = null;
+    U.impactY = -1000;
     this.time = this.cursor = this.wake = 0;
     for (const b of this.pool) b.life = 0;
     for (const v of U.waves) v.set(0, 0, 10, 0);
@@ -163,9 +177,8 @@ class Effects {
     this.radius = [6.4, 13, 9.6][f.id] * (0.75 + 0.37 * f.impact.strength);
     this.angle = Math.atan2(-f.forward.x, -f.forward.z) + 1.04;
     this.cloud = 0;
-    const { at, velocity: v, strength: s } = this.blast,
+    const { at, velocity: v } = this.blast,
       R = this.radius;
-    const { x, y, z } = at;
     const random = () => Math.random() - 0.5;
     // Split indexed hull triangles by span and fuselage stations. The pieces
     // are independent meshes with their own inertial motion and angular rates.
@@ -227,7 +240,15 @@ class Effects {
       });
     }
     aircraft.root.visible = false;
-    for (let i = 0; i < 11 + quality * 5; i++) {
+    this.explosion(at, v, R, false);
+    this.update(f, 0);
+  }
+  // Share the crash fireball and sparks without triggering the crash camera,
+  // control lock, or airframe breakup for a jet round.
+  explosion(at, v, R, small) {
+    const { x, y, z } = at;
+    const random = () => Math.random() - 0.5;
+    for (let i = 0; i < (small ? 6 + quality : 11 + quality * 5); i++) {
       const a = random() * R,
         b = random() * R;
       this.spawn(
@@ -242,7 +263,7 @@ class Effects {
         0.78 + Math.random() * 0.72
       );
     }
-    for (let i = 0; i < 68 + quality * 35; i++) {
+    for (let i = 0; i < (small ? 13 + quality * 4 : 68 + quality * 35); i++) {
       this.spawn(
         5,
         x + random() * R,
@@ -255,7 +276,48 @@ class Effects {
         0.52 + Math.random() * 1.55
       );
     }
-    this.update(f, 0);
+    if (small) {
+      for (let i = 0; i < 5 + quality; i++) {
+        this.spawn(
+          4,
+          x + random() * R,
+          y + 0.3 * R,
+          z + random() * R,
+          1 + random() * R,
+          R * (1.1 + Math.random()),
+          random() * R,
+          R * (0.72 + Math.random() * 0.44),
+          1.15 + Math.random() * 1.1,
+          0.88
+        );
+      }
+    }
+  }
+  rounds(f) {
+    if (f.fired) {
+      const muzzle = f.pos.clone().addScaledVector(f.forward, 8.15);
+      this.spawn(3, muzzle.x, muzzle.y, muzzle.z, f.vel.x, f.vel.y, f.vel.z, 0.37, 0.072);
+      f.fired = false;
+    }
+    for (const hit of f.detonations) {
+      const { at, velocity } = hit;
+      // Keep the shared jet-sized blast legible at typical firing distances.
+      const radius = clamp(8.8 + f.pos.distanceTo(at) * 0.008, 8.8, 17);
+      this.explosion(at, velocity.multiplyScalar(0.026), radius, true);
+      if (at.y === 0)
+        this.contact({ ...at, kind: 'water', intensity: 2, vx: velocity.x, vz: velocity.z }, 0);
+      this.lastHit = hit;
+    }
+    f.detonations.length = 0;
+    if (this.lastHit) {
+      const { at, clock } = this.lastHit,
+        age = f.clock - clock;
+      U.flash.set(at.x - origin.x, at.y + 4.2, at.z - origin.z, 47 * Math.exp(-age * 5.4));
+      if (age > 1.4) {
+        this.lastHit = null;
+        U.flash.w = 0;
+      }
+    }
   }
   burn(dt) {
     const { at, velocity } = this.blast,
@@ -350,6 +412,7 @@ class Effects {
     this.time += dt;
     for (const b of this.pool) if (b.life > 0) this.move(b, dt);
     for (const wave of U.waves) wave.z += dt;
+    if (!this.blast && f.id === 2) this.rounds(f);
     for (const event of f.contacts) this.contact(event, f.clock - event.clock);
     f.contacts.length = 0;
     U.foaming = U.waves.some((w) => w.z < 1.5) ? 1 : 0;
@@ -363,9 +426,20 @@ class Effects {
         b.depth = (b.p.x - origin.x - c.x) ** 2 + (b.p.y - c.y) ** 2 + (b.p.z - origin.z - c.z) ** 2;
         list.push(b);
       }
+    if (!this.blast)
+      for (const b of f.rounds) {
+        b.depth = (b.p.x - origin.x - c.x) ** 2 + (b.p.y - c.y) ** 2 + (b.p.z - origin.z - c.z) ** 2;
+        list.push(b);
+      }
     list.sort((a, b) => b.depth - a.depth);
     const { center, traits } = this.geo.attributes;
     list.forEach((b, i) => {
+      if (b.kind === 7) {
+        const size = clamp(Math.sqrt(b.depth) * 0.005, 0.125, 7);
+        center.setXYZW(i, b.p.x - origin.x, b.p.y, b.p.z - origin.z, size);
+        traits.setXYZW(i, 7, b.v.x, b.v.y, b.v.z);
+        return;
+      }
       const t = 1 - b.life / b.ttl;
       const scale =
         b.kind === 1

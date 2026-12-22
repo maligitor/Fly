@@ -6,6 +6,9 @@ const mix = (a, b, t) => a + (b - a) * t;
 const approach = (a, b, rate, dt) => mix(a, b, 1 - Math.exp(-rate * dt));
 const rad = Math.PI / 180;
 const STEP = 1 / 120;
+const BRAKE_STEPS = Math.round(3 / STEP);
+const ROUND_SPEED = 650,
+  MAX_ROUNDS = 100;
 const planes = [
   {
     name: 'Biplane',
@@ -31,7 +34,6 @@ const planes = [
     gear: 1.38,
     wheel: 0.32,
     spool: 3,
-    brake: 3.9,
     sink: 4.7,
     steer: 32,
     eye: [0, 0.91, 0.86],
@@ -60,7 +62,6 @@ const planes = [
     gear: 3.65,
     wheel: 0.57,
     spool: 0.62,
-    brake: 3.45,
     sink: 3.9,
     steer: 14,
     eye: [-0.54, 0.98, -15.96],
@@ -89,7 +90,6 @@ const planes = [
     gear: 1.88,
     wheel: 0.36,
     spool: 1.47,
-    brake: 4.85,
     sink: 5.5,
     steer: 25,
     eye: [0, 1.16, -2.77],
@@ -137,12 +137,19 @@ class Flight {
         0;
     this.gear = this.targetGear = 1;
     this.ground = true;
+    this.airBrakeSteps = this.brakeSteps = 0;
+    this.assisting = false;
+    this.canRotate = true;
     this.stall = false;
     this.ended = '';
     this.spring = this.touchdown = this.load = this.vertical = this.braking = 0;
     this.clearance = 0;
     this.accum = 0;
     this.contacts = [];
+    this.rounds = [];
+    this.detonations = [];
+    this.nextShot = 0;
+    this.trigger = this.fired = false;
     this.sample = new V();
     this.rig = makeProbes(index);
     this.surface = 'pavement';
@@ -172,7 +179,7 @@ class Flight {
     const { p, pos, vel, air, omega, input, forward, up, right, accel, lift, tmp, world } = this,
       h = STEP;
     this.clock += h;
-    this.throttle = clamp(this.throttle + keys.power * h * 0.43);
+    this.throttle = this.ground && keys.brake ? 0 : clamp(this.throttle + keys.power * h * 0.43);
     this.engine = approach(this.engine, this.throttle, p.spool, h);
     this.gear += clamp(this.targetGear - this.gear, -h * 0.37, h * 0.37);
     this.touchdown = Math.max(0, this.touchdown - 2.8 * h);
@@ -227,6 +234,24 @@ class Flight {
     const turnAuthority = clamp(ratio * ratio, 0.025, 1),
       on = this.ground,
       bank = this.bank;
+    // Holding Brake near land helps the pilot settle onto the surface.
+    // Leave actual dives, water skims, takeoffs and normal flight alone.
+    const speed = Math.hypot(vel.x, vel.z),
+      vy = vel.y;
+    const floorHere = !on && this.clearance < 310 ? world.height(pos.x, pos.z) : 0;
+    const agl = pos.y - p.gear - floorHere;
+    const upright = up.y > 0.3 && vy > -Math.min(24, 7 + speed * 0.37);
+    this.assisting = !on && !!keys.brake && floorHere > 0 && agl <= 300 && upright;
+    const flare =
+      floorHere > 0 && upright && (vy < -0.2 || this.assisting) && keys.pitch < 0.25
+        ? clamp(1 - agl / Math.max(9, p.span * 0.45))
+        : 0;
+    if (this.assisting || (floorHere > 0 && agl < 65 && vy < -0.55)) {
+      this.targetGear = 1;
+      this.gear = Math.max(this.gear, clamp(1 - agl / 12));
+    }
+    if (on && keys.pitch < 0.1) this.canRotate = true;
+    const rotating = on && this.canRotate && keys.pitch > 0.1 && !keys.brake;
     // Stability augmentation trims toward a sustainable angle of attack. Pilot demand
     // adds pitch rate. Excess incidence and low airspeed cause nose drop.
     const trimCl =
@@ -240,7 +265,7 @@ class Flight {
     let yr = -slip * 3.45 * turnAuthority - (9.81 * Math.sin(bank)) / Math.max(10, v);
     if (on) {
       const rotation = clamp((ratio - 0.68) / 0.35);
-      const nose = rad * (this.id === 1 ? 10 : 13) * Math.max(0, input.x) * rotation;
+      const nose = rotating ? rad * (this.id === 1 ? 10 : 13) * Math.max(0, input.x) * rotation : 0;
       pr = (nose + this.tangent - this.pitch) * (nose > 0 ? p.response : Math.max(4, p.response));
       rr = (bank + this.cross) * 5;
       yr = (-input.z * p.steer * rad * clamp(v / 7)) / (1 + (v / 16) ** 2);
@@ -265,22 +290,82 @@ class Flight {
     omega.x += (torque(pr, omega.x, 0, 0.15) * h) / I[0];
     omega.y += (torque(yr, omega.y, 1, 0.18) * h) / I[1];
     omega.z += (torque(rr, omega.z, 2, 0.24) * h) / I[2];
+    if (this.assisting || flare) {
+      if (flare || (this.assisting && agl < 45)) this.measureSurface(floorHere);
+      const level = this.assisting ? 1 : flare;
+      const bankTarget = mix(input.z * 0.27, -this.cross, flare);
+      const pitchTarget = mix(
+        clamp(trim + Math.atan2(vy, Math.max(1, speed)), -0.15, 0.16),
+        this.tangent + 0.035,
+        flare
+      );
+      omega.z = approach(omega.z, clamp((bank - bankTarget) * 4, -1.8, 1.8), 11 * level, h);
+      omega.x = approach(omega.x, clamp((pitchTarget - this.pitch) * 3, -0.9, 0.9), 9 * level, h);
+    }
     const w = omega.length();
     if (w > 1e-7)
       this.q
         .multiply(this.dq.setFromAxisAngle(tmp.copy(omega).multiplyScalar(1 / w), w * h))
         .normalize();
-    vel.addScaledVector(accel, h);
     this.axes();
     if (on) {
-      const mat = materials[this.surface];
-      const slipLoss = 1 - env.weather * 0.15;
-      const longitudinal = vel.dot(forward);
-      vel.addScaledVector(right, -vel.dot(right) * mat.grip * slipLoss * h);
-      const drag = mat.roll * (1 + this.rough * 2.1) * (1 + 0.34 * env.weather);
-      const decel = (drag + this.braking * p.brake * mat.brake * slipLoss) * h;
-      vel.addScaledVector(forward, -clamp(longitudinal, -decel, decel));
-      if (vel.lengthSq() < 0.012 && this.engine < 0.02) vel.set(0, 0, 0);
+      this.airBrakeSteps = 0;
+      // Ground support removes lift until the pilot explicitly rotates for takeoff.
+      if (keys.brake) {
+        // A fixed number of physics ticks cancels all rolling and sideways motion,
+        // even with residual engine thrust, a tailwind, or a wet downhill surface.
+        const left = BRAKE_STEPS - this.brakeSteps;
+        if (left > 1) {
+          vel.multiplyScalar((left - 1) / left);
+          if (yr) vel.applyAxisAngle(tmp.set(0, 1, 0), yr * h);
+        } else vel.set(0, 0, 0);
+        this.brakeSteps = Math.min(BRAKE_STEPS, this.brakeSteps + 1);
+        if (this.brakeSteps === BRAKE_STEPS) this.engine = 0;
+      } else {
+        this.brakeSteps = 0;
+        const mat = materials[this.surface];
+        const length = Math.hypot(forward.x, forward.z) || 1;
+        const fx = forward.x / length,
+          fz = forward.z / length;
+        const grip = mat.grip * (1 - env.weather * 0.15);
+        const slip = (vel.z * fx - vel.x * fz) * Math.exp(-grip * h);
+        const along = vel.x * fx + vel.z * fz + (thrust / p.mass) * h;
+        const roll = mat.roll * (1 + this.rough * 0.5) * (1 + 0.24 * env.weather);
+        const loss = (roll + (qS * cd) / p.mass) * h;
+        const run = along - clamp(along, -loss, loss);
+        vel.x = fx * run - fz * slip;
+        vel.z = fz * run + fx * slip;
+        if (Math.hypot(vel.x, vel.z) < 0.04 && this.engine < 0.02) vel.set(0, 0, 0);
+      }
+    } else {
+      this.brakeSteps = 0;
+      vel.addScaledVector(accel, h);
+      // The airborne brake sheds excess speed down to approach speed.
+      // Its timer is independent of the three-second wheel brake after landing.
+      if (keys.brake && upright) {
+        const target = p.rotate * 1.06 * Math.sqrt(1.225 / density);
+        const left = Math.max(1, BRAKE_STEPS - this.airBrakeSteps);
+        this.airBrakeSteps = Math.min(BRAKE_STEPS, this.airBrakeSteps + 1);
+        const slowed = speed - Math.max(0, speed - target) / left;
+        const horizontal = Math.hypot(vel.x, vel.z);
+        if (horizontal > 0.01 && (this.assisting || (speed > target && horizontal > slowed))) {
+          vel.x *= slowed / horizontal;
+          vel.z *= slowed / horizontal;
+        }
+      } else this.airBrakeSteps = 0;
+      if (this.assisting) {
+        this.throttle = approach(this.throttle, 0.2, 1.6, h);
+        const descent = clamp(1.25 + agl * 0.15, 1.25, Math.min(10, 0.16 * speed + 1.25));
+        // Measure descent relative to the slope, especially on a falling hillside.
+        const rise =
+          agl < 45
+            ? clamp(this.dx * vel.x + this.dz * vel.z, -speed * 0.3, speed * 0.2) * clamp(1 - agl / 45)
+            : 0;
+        vel.y = vy + clamp((rise - descent - vy) * 3, -14, 14) * h;
+      } else if (flare) {
+        // Absorb a modest descent near the wheels without rescuing a plunge.
+        vel.y = mix(vel.y, approach(vy, clamp(vy, -3, -0.8), 3, h), flare);
+      }
     }
     pos.addScaledVector(vel, h);
     this.groundSpeed = Math.hypot(vel.x, vel.z);
@@ -288,13 +373,81 @@ class Flight {
     this.clearance = pos.y - p.gear * (0.48 + 0.52 * this.gear) - Math.max(0, floor);
     this.ground = false;
     this.spray *= Math.exp(-8 * h);
-    if (this.clearance < 280) {
-      this.probeContacts(h);
-      if (!this.ended && floor > 0 && this.clearance < 0.005) this.rollout(floor, on, axial, h);
+    if (this.clearance < 280 || on) {
+      this.probeContacts(h, floor <= 0);
+      // Let the undercarriage take up the last few centimetres of travel on a
+      // descending slope, rather than missing the ground by a fraction of a wheel.
+      const reach = this.assisting && vy < 0 ? p.wheel * 0.58 : 0.005;
+      if (!this.ended && floor > 0 && (on || this.clearance < reach)) {
+        const takeoff =
+          rotating &&
+          ratio > 0.93 &&
+          this.pitch > this.tangent + 0.025 &&
+          (accel.y > 0.05 || (ratio > 1.15 && this.pitch > this.tangent + 0.08));
+        this.rollout(floor, on, takeoff, h);
+      }
     }
+    if (this.ground) this.speed = vel.length();
     if (!this.ground && !this.ended) this.time += h;
     this.vertical = vel.y;
     if (this.route && !this.ended) this.route.track(this, h, on);
+    if (this.id === 2 && !this.ended) this.cannon(keys.fire || this.trigger, h);
+  }
+  cannon(fire, h) {
+    // The jet fires along its nose, independent of the camera. Positions stay in
+    // world space as the renderer moves its origin. The fixed clock limits fire rate.
+    this.trigger = false;
+    if (fire && this.clock + 1e-8 >= this.nextShot && this.rounds.length < MAX_ROUNDS) {
+      this.nextShot = this.clock + 0.2;
+      this.fired = true;
+      this.rounds.push({
+        p: this.pos.clone().addScaledVector(this.forward, 8.1),
+        v: this.forward.clone().multiplyScalar(ROUND_SPEED + this.groundSpeed),
+        age: 0,
+        clear: 0,
+        kind: 7,
+      });
+    }
+    for (let i = this.rounds.length - 1; i >= 0; i--) {
+      const b = this.rounds[i];
+      b.age += h;
+      b.v.y -= 9.81 * h;
+      if (this.sweepRound(b, h)) {
+        if (this.detonations.length >= 32) this.detonations.shift();
+        this.detonations.push({ at: b.p, velocity: b.v, clock: this.clock });
+        this.rounds.splice(i, 1);
+      } else if (b.age >= 20) this.rounds.splice(i, 1);
+    }
+  }
+  sweepRound(b, h) {
+    const { world } = this,
+      { p, v } = b;
+    const length = v.length() * h;
+    // Sample the whole path between ticks. Use fine steps near thin trunks
+    // and masts, and skip expensive ground queries high above the landscape.
+    if (b.clear > length) {
+      b.clear -= length;
+      p.addScaledVector(v, h);
+      return false;
+    }
+    const agl = p.y - Math.max(0, world.height(p.x, p.z));
+    b.clear = Math.max(0, Math.min(50, (agl - 300) * 0.1) - length);
+    const n = Math.ceil(length / (agl < 80 ? 0.58 : 3.2));
+    for (let k = 0; k < n; k++) {
+      p.addScaledVector(v, h / n);
+      const { x, y, z } = p;
+      if (agl < 60) {
+        const floor = Math.max(0, world.height(x, z));
+        if (y <= floor) {
+          p.y = floor;
+          return true;
+        }
+        if (world.treeHit?.(x, z, y, 0.28)) return true;
+      }
+      if (agl < 280 && world.hit(x, z, y, 0.28)) return true;
+      if (agl < 80 && world.fixtureHit?.(x, z, y, 0.28)) return true;
+    }
+    return false;
   }
   fail(reason, point) {
     if (this.impact) return;
@@ -329,7 +482,7 @@ class Flight {
       clock: this.clock,
     });
   }
-  probeContacts(h) {
+  probeContacts(h, overWater = true) {
     const { world, pos, vel, groundSpeed: s, sample: t, p } = this;
     let wet = 0,
       strongest = 0,
@@ -338,14 +491,10 @@ class Flight {
       press = 0,
       skip = false,
       lead;
-    const nearWater = pos.y < p.span * 0.55 + 5;
+    const nearWater = overWater && pos.y < p.span * 0.55 + 5;
     const nearTrees = this.clearance < 55;
-    // Collect surface probes first before applying their aggregate load.
-    const gearLift = this.id
-      ? (1 - clamp((this.clearance - 0.01) / 1.29)) *
-        ([0, 2.31, 0.82][this.id] * Math.sin(this.pitch) -
-          (p.gear - p.wheel) * (1 - Math.cos(this.pitch)))
-      : 0;
+    // Obstacle and water contacts are local. A wing brushing dry terrain
+    // cannot veto a safe touchdown before the wheels reach the ground.
     for (const b of this.rig) {
       if (b.kind === 'wheel' && this.gear < 0.05) continue;
       const wheel = b.kind === 'wheel';
@@ -360,24 +509,7 @@ class Flight {
         this.fail('Tree collision', t);
         return;
       }
-      if (!nearWater && this.clearance > p.span + 1) continue;
-      const y = world.height(t.x, t.z);
-      if (y > 0) {
-        // The visual main axle is aft of the reference point on tricycle designs.
-        if (!wheel && t.y + gearLift < y - 0.06) {
-          this.fail(
-            this.gear < 0.97
-              ? 'Gear-up landing'
-              : b.kind === 'wing'
-                ? 'Wing contact'
-                : 'Fuselage contact',
-            t
-          );
-          return;
-        }
-        continue;
-      }
-      if (t.y > 0) continue;
+      if (!nearWater || t.y > 0 || world.height(t.x, t.z) > 0) continue;
       // Local vertical velocity includes roll and pitch rates at the extremity.
       const depth = -t.y;
       const sink = Math.max(0, -vel.y - this.omega.z * b.x + this.omega.x * b.z);
@@ -424,12 +556,11 @@ class Flight {
     this.omega.x -= press * h * 0.35;
     this.omega.y -= roll * h * 0.45;
   }
-  rollout(y, on, axial, h) {
-    const { world, pos, vel, p, forward, right, sample: t, id } = this;
+  measureSurface(y) {
+    const { world, pos, forward, right, id } = this;
     const material =
       world.surface?.(pos.x, pos.z, y) || (world.paved(pos.x, pos.z) ? 'pavement' : 'grass');
-    const mat = materials[material],
-      paved = material === 'pavement';
+    const paved = material === 'pavement';
     const limits = handling[id];
     const r = limits.base;
     // Fit a tangent plane over the undercarriage. Use the residuals at
@@ -455,71 +586,64 @@ class Flight {
       );
     }
     this.rough = clamp(rough / limits.bump);
-    this.tangent = Math.atan(dx * forward.x + dz * forward.z);
-    this.cross = Math.atan(dx * right.x + dz * right.z);
-    const flow = dx * vel.x + dz * vel.z,
-      slope = Math.hypot(dx, dz);
-    const sink = (flow - vel.y) / Math.hypot(slope, 1);
-    const pitch = this.pitch - this.tangent,
-      roll = Math.abs(this.bank + this.cross);
-    const speed = this.groundSpeed;
+    const heading = Math.hypot(forward.x, forward.z) || 1;
+    this.tangent = Math.atan((dx * forward.x + dz * forward.z) / heading);
+    this.cross = Math.atan((dx * right.x + dz * right.z) / Math.max(0.1, Math.hypot(right.x, right.z)));
     this.surface = material;
-    let cause = '';
-    if (this.gear < 0.97) cause = 'Gear-up landing';
-    else if (
-      (!on && sink > p.sink * mat.sink) ||
-      roll > limits.bank ||
-      pitch < -0.15 ||
-      pitch > limits.pitch ||
-      axial < -3 ||
-      (!on && Math.abs(vel.dot(right)) > Math.max(5, speed * 0.24))
-    )
-      cause = 'Hard impact';
-    else if (
-      slope > limits.slope ||
-      rough > limits.bump ||
-      (!paved && (speed > limits.speed * mat.speed * (1 - 0.25 * this.rough) || material === 'rock')) ||
-      speed > p.rotate * 1.96
-    )
-      cause = 'Rough terrain';
-    if (cause) {
-      this.fail(cause, t.set(pos.x, y, pos.z));
-      return;
-    }
-    if (!on && sink > 0.2) {
-      this.touchdown = clamp(sink * 0.45, 0.2, 1);
+    this.dx = dx;
+    this.dz = dz;
+  }
+  rollout(y, on, takeoff, h) {
+    this.measureSurface(y);
+    const { pos, vel, p, world, dx, dz, surface, sample: t, groundSpeed: speed } = this;
+    const flow = dx * vel.x + dz * vel.z;
+    if (!on) {
+      // Only the closing speed into the local surface matters. Fast travel
+      // along a slope is safe, but running head-on into a ridge still hurts.
+      const sink = (flow - vel.y) / Math.hypot(dx, dz, 1);
+      if (sink > Math.min(17, 7.5 + speed * 0.25)) {
+        this.fail('Hard impact', t.set(pos.x, y, pos.z));
+        return;
+      }
+      this.touchdown = clamp(sink * 0.22, 0.2, 1);
       this.spring = 0.14 * this.touchdown;
-      if (sink > 2.45) vel.y = flow + sink * 0.24;
+      this.gear = this.targetGear = 1;
+      this.throttle = 0;
+      this.assisting = this.stall = this.canRotate = false;
+      this.omega.multiplyScalar(0.15);
     }
     pos.y = y + p.gear;
+    vel.y = flow;
     this.clearance = 0;
-    if (vel.y <= flow + 0.001 || (on && this.accel.y < 0.05)) {
-      vel.y = flow;
-      this.ground = true;
-      if (!paved && speed > 2) {
-        const intensity = clamp(speed / 35) * mat.dust;
-        this.spring += h * (0.18 + this.rough) * intensity * (0.62 + Math.sin(this.clock * 32));
-        for (const b of this.rig)
-          if (b.kind === 'wheel' && b.x !== 0) {
-            t.set(b.x, b.y, b.z).applyQuaternion(this.q).add(pos);
-            this.emit(b, material, t, world.height(t.x, t.z), intensity);
-          }
-      }
-    } else if (on && this.accel.y > 0) pos.y += 0.006;
+    if (takeoff) {
+      pos.y += 0.006;
+      vel.y += Math.max(0.1, this.accel.y * h, Math.min(5, speed * Math.hypot(dx, dz) * 0.14));
+      return;
+    }
+    this.ground = true;
+    if (surface !== 'pavement' && speed > 2) {
+      const intensity = clamp(speed / 35) * materials[surface].dust;
+      this.spring += h * (0.18 + this.rough) * intensity * (0.62 + Math.sin(this.clock * 32));
+      for (const b of this.rig)
+        if (b.kind === 'wheel' && b.x !== 0) {
+          t.set(b.x, b.y, b.z).applyQuaternion(this.q).add(pos);
+          this.emit(b, surface, t, world.height(t.x, t.z), intensity);
+        }
+    }
   }
 }
 
 const materials = {
-  pavement: { roll: 0.15, grip: 12, brake: 1, sink: 1, speed: 1, dust: 0 },
-  grass: { roll: 0.64, grip: 6, brake: 0.66, sink: 0.9, speed: 1, dust: 0.43 },
-  dirt: { roll: 0.46, grip: 8, brake: 0.77, sink: 0.94, speed: 1.06, dust: 0.92 },
-  sand: { roll: 1.15, grip: 4, brake: 0.48, sink: 0.75, speed: 0.83, dust: 1 },
-  rock: { roll: 2, grip: 3, brake: 0.38, sink: 0.38, speed: 0.42, dust: 0.5 },
+  pavement: { roll: 0.15, grip: 12, dust: 0 },
+  grass: { roll: 0.64, grip: 6, dust: 0.43 },
+  dirt: { roll: 0.46, grip: 8, dust: 0.92 },
+  sand: { roll: 0.95, grip: 4, dust: 1 },
+  rock: { roll: 0.85, grip: 3, dust: 0.5 },
 };
 const handling = [
-  { base: 2.4, slope: 0.192, bump: 0.21, bank: 0.3, pitch: 0.32, speed: 41 },
-  { base: 9.4, slope: 0.05, bump: 0.126, bank: 0.139, pitch: 0.198, speed: 86 },
-  { base: 4.3, slope: 0.087, bump: 0.151, bank: 0.215, pitch: 0.255, speed: 76 },
+  { base: 2.4, bump: 0.21 },
+  { base: 9.4, bump: 0.126 },
+  { base: 4.3, bump: 0.151 },
 ];
 function makeProbes(id) {
   const out = [];
